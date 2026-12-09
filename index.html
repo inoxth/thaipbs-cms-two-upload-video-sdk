@@ -225,7 +225,7 @@ const ok = jobs.filter((j) =&gt; j.status === 'completed');</code></pre>
             <tr><td><code>.onProgress(fn)</code></td><td>Register a <code>(percent) =&gt; void</code> callback. Chainable.</td></tr>
             <tr><td><code>.onStatus(fn)</code></td><td>Register a <code>(phase) =&gt; void</code> callback. Chainable.</td></tr>
             <tr><td><code>await handle</code></td><td>Resolves to <code>{ media, video }</code> once the records exist.</td></tr>
-            <tr><td><code>.whenReady({ intervalMs })</code></td><td>Polls until the video is playable; resolves with the Thai PBS Video CMS video (<code>embeddedUrl</code> under <code>video.mediaVideo</code>). Default interval 5000ms.</td></tr>
+            <tr><td><code>.whenReady({ intervalMs, timeoutMs })</code></td><td>Polls until the video is playable; resolves with the Thai PBS Video CMS video (<code>embeddedUrl</code> under <code>video.mediaVideo</code>). Default interval 5000ms. Rejects if processing fails, on a 4xx answer, after three failed reads in a row, or after <code>timeoutMs</code> (default 2 hours); call it again to keep waiting.</td></tr>
           </tbody>
         </table>
 <pre class="code" data-lang="javascript"><code>const myVideo = uploadManager.upload(file, { title: 'My video' });
@@ -239,8 +239,10 @@ player.src = ready.mediaVideo.embeddedUrl;</code></pre>
       <!-- getVideoById -->
       <section id="getVideoById" class="ref">
         <h3><code>getVideoById(videoId)</code> <span class="badge">async → Video</span></h3>
-        <p>Fetch a video by its id (<code>GET /api/v1/videos/:videoId</code>) — use <code>job.video.id</code>
-           from the upload. Returns the full video record. The transcoding status and player URL live
+        <p>Fetch a video by its id (<code>GET /api/v1/videos/:videoId</code>, sends the
+           <code>x-upload-token</code>, because a new upload is a draft and the CMS hides drafts from
+           callers without one) — use <code>job.video.id</code> from the upload. Throws if the CMS
+           answers with an error. Returns the full video record. The transcoding status and player URL live
            under <code>mediaVideo</code>; poll until <code>mediaVideo.mediaVideoStatus === 'completed'</code>,
            then play <code>mediaVideo.embeddedUrl</code>.</p>
         <p class="hint">Note: the top-level <code>mediaStatus</code> is the <em>publish</em> status (e.g. <code>draft</code>), not the transcoding status.</p>
@@ -313,7 +315,7 @@ const { mediaVideoStatus, embeddedUrl } = video.mediaVideo;</code></pre>
         <h3><code>listVideos(options?)</code> <span class="badge">async → Search&lt;Video&gt;</span></h3>
         <p>Search/list videos (<code>GET /api/v1/videos/search</code>, MongoDB Atlas Search), scoped to
            your key's readable team(s) — the SDK sends the <code>x-upload-token</code> so the API
-           resolves that scope (unlike the public <a href="#getVideoById"><code>getVideoById()</code></a>).
+           resolves that scope.
            Pass filters as <code>options</code>; all optional. Pagination is <strong>cursor-based</strong>:
            carry <code>nextToken</code> / <code>prevToken</code> from the previous response.</p>
         <table class="params">
@@ -475,7 +477,7 @@ await uploadManager.updateVideo(videoId, { categoryId: '681e20e246f78b171cf77d20
             <tr><td><code>createMediaVideo(cms, { videoKey, file })</code></td><td>Register the media-video (<code>POST /media/files</code>, sends the token in the <code>x-upload-token</code> header). teamId is filled from the key. Returns the media.</td></tr>
             <tr><td><code>createVideo(cms, { media, title, tagline, programId, categoryId, firstAiredAt, publishStatus, publishedAt, images })</code></td><td>Create the video record (<code>POST /videos</code>, <code>x-upload-token</code> header), linked to the media. Returns the video. <code>categoryId</code> rides along as <code>internalRelatedTerms</code> — no extra request.</td></tr>
             <tr><td><code>uploadImage(cms, file, { parentFolderId? })</code></td><td>Upload an image to the media library (multipart <code>POST /media/files</code>, <code>x-upload-token</code>). Returns the media record for <code>images</code>.</td></tr>
-            <tr><td><code>getVideoById(cms, videoId)</code></td><td>Fetch a video (<code>GET /videos/:videoId</code>, public — no token); status + <code>embeddedUrl</code> are under <code>video.mediaVideo</code>.</td></tr>
+            <tr><td><code>getVideoById(cms, videoId)</code></td><td>Fetch a video (<code>GET /videos/:videoId</code>, <code>x-upload-token</code>); status + <code>embeddedUrl</code> are under <code>video.mediaVideo</code>.</td></tr>
             <tr><td><code>updateVideo(cms, videoId, { title, programId, categoryId, firstAiredAt, publishStatus, publishedAt, images })</code></td><td>Update a video (<code>PUT /videos/:videoId</code>, <code>x-upload-token</code>). Fetches + re-sends the full record with your overrides; unspecified fields preserved. Returns the updated video.</td></tr>
             <tr><td><code>listVideos(cms, options?)</code></td><td>Search/list videos scoped to the key's team(s) (<code>GET /videos/search</code>, Atlas Search, sends the <code>x-upload-token</code>). Cursor-paginated — returns <code>{ data, nextToken, prevToken, hasNextPage, hasPrevPage }</code>. <code>options</code> = query string (limit, nextToken, prevToken, q, sortBy, …).</td></tr>
             <tr><td><code>listPrograms(cms)</code></td><td>List the key's team's programs (team derived from the key).</td></tr>

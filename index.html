@@ -30,6 +30,7 @@
         <a href="#listVideos">listVideos()</a>
         <a href="#listPrograms">listPrograms()</a>
         <a href="#listVideoTerms">listVideoTerms()</a>
+        <a href="#searchTags">searchTags()</a>
         <a href="#uploadImage">uploadImage()</a>
         <div class="nav-group">Types</div>
         <a href="#job">Job</a>
@@ -118,7 +119,7 @@
 
         <h3 class="step"><span class="num">2</span> Add the file(s) to the queue</h3>
         <p>Queue a <code>File</code> (from an <code>&lt;input type="file"&gt;</code>), optionally with metadata.</p>
-<pre class="code" data-lang="javascript"><code>uploadManager.addUploadJobs([{ file, title: 'My video', description: 'demo' }]);</code></pre>
+<pre class="code" data-lang="javascript"><code>uploadManager.addUploadJobs([{ file, title: 'My video', shortDescription: 'demo', tags: ['ข่าว'] }]);</code></pre>
 
         <h3 class="step"><span class="num">3</span> Start uploading</h3>
         <p>Runs the queue and creates the Thai PBS Video CMS records. Resolves when every job is done.</p>
@@ -153,8 +154,9 @@ player.src = video.mediaVideo.embeddedUrl;</code></pre>
             <tr><td><code>onUploadProgress</code></td><td>function</td><td><code>(job, progress)</code> — a job's upload progressed. <code>progress = { percent }</code>.</td></tr>
             <tr><td><code>onUploadCompleted</code></td><td>function</td><td><code>(job)</code> — a job's Thai PBS Video CMS records now exist (<code>job.media</code>, <code>job.video</code>).</td></tr>
             <tr><td><code>onUploadFailed</code></td><td>function</td><td><code>(job, error)</code> — a job failed; the queue continues with the next one.</td></tr>
+            <tr><td><code>onUploadWarning</code></td><td>function</td><td><code>(job, error)</code> — the video was created but its <code>images</code> / <code>tags</code> were not saved. The job stays <code>completed</code> with <code>job.error</code> set; retry with <code>updateVideo(job.video.id, { images: job.images, tags: job.tags })</code>, which never uploads the file again. Fires after <code>onUploadCompleted</code>.</td></tr>
             <tr><td><code>onVideosCreated</code></td><td>function</td><td><code>(videoIds)</code> — fired once after <code>start()</code> drains the queue, with every created Thai PBS Video CMS video id.</td></tr>
-            <tr><td><code>onStatus</code></td><td>function</td><td><code>(job, phase)</code> — phase is <code>'uploading' | 'creating-media' | 'creating-video'</code>.</td></tr>
+            <tr><td><code>onStatus</code></td><td>function</td><td><code>(job, phase)</code> — phase is <code>'uploading' | 'creating-media' | 'creating-video' | 'attaching-images'</code> (the last one also saves tags).</td></tr>
           </tbody>
         </table>
 <pre class="code" data-lang="javascript"><code>const uploadManager = new CmsTwoSdk({
@@ -167,6 +169,7 @@ player.src = video.mediaVideo.embeddedUrl;</code></pre>
   onUploadProgress: (job, progress) =&gt; console.log(job.name, progress.percent + '%'),
   onUploadCompleted: (job) =&gt; console.log('created:', job.video.id),
   onUploadFailed: (job, error) =&gt; console.error(job.name, error),
+  onUploadWarning: (job, error) =&gt; console.warn('images/tags not saved:', error),
   onVideosCreated: (videoIds) =&gt; console.log('all done:', videoIds),
 });</code></pre>
       </section>
@@ -178,11 +181,11 @@ player.src = video.mediaVideo.embeddedUrl;</code></pre>
         <table class="params">
           <thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead>
           <tbody>
-            <tr><td><code>files</code></td><td>FileList | File[] | object[]</td><td>Either raw files, or <code>{ file, title?, description?, programId?, categoryId?, firstAiredAt?, publishStatus?, publishedAt?, images? }</code> objects to attach metadata per file. A bare <code>File</code> uses its filename as the title.</td></tr>
+            <tr><td><code>files</code></td><td>FileList | File[] | object[]</td><td>Either raw files, or <code>{ file, title?, shortDescription?, longDescription?, tags?, programId?, categoryId?, firstAiredAt?, publishStatus?, publishedAt?, images?, seoTitle?, seoDescription?, ogTitle?, ogDescription? }</code> objects to attach metadata per file (see <a href="#updateVideo"><code>updateVideo()</code></a> for each field). A bare <code>File</code> uses its filename as the title. <code>description</code> still works as the legacy name for <code>shortDescription</code>.</td></tr>
           </tbody>
         </table>
 <pre class="code" data-lang="javascript"><code>uploadManager.addUploadJobs(fileList);                       // from an &lt;input type="file"&gt;
-uploadManager.addUploadJobs([{ file, title: 'My video', description: 'demo', programId: '&lt;id&gt;', categoryId: '&lt;termId&gt;' }]);</code></pre>
+uploadManager.addUploadJobs([{ file, title: 'My video', shortDescription: 'demo', longDescription: '&lt;p&gt;…&lt;/p&gt;', tags: ['ข่าว'], programId: '&lt;id&gt;', categoryId: '&lt;termId&gt;' }]);</code></pre>
       </section>
 
       <!-- start -->
@@ -215,7 +218,7 @@ const ok = jobs.filter((j) =&gt; j.status === 'completed');</code></pre>
           <thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead>
           <tbody>
             <tr><td><code>file</code></td><td>File</td><td>A File from an <code>&lt;input type="file"&gt;</code> or drag-and-drop.</td></tr>
-            <tr><td><code>metadata</code></td><td>object</td><td>Optional <code>{ title?, description?, programId?, categoryId?, firstAiredAt?, publishStatus?, publishedAt?, images? }</code>.</td></tr>
+            <tr><td><code>metadata</code></td><td>object</td><td>Optional, the same fields as <a href="#addUploadJobs"><code>addUploadJobs()</code></a> takes.</td></tr>
           </tbody>
         </table>
         <p>The handle has:</p>
@@ -224,7 +227,7 @@ const ok = jobs.filter((j) =&gt; j.status === 'completed');</code></pre>
           <tbody>
             <tr><td><code>.onProgress(fn)</code></td><td>Register a <code>(percent) =&gt; void</code> callback. Chainable.</td></tr>
             <tr><td><code>.onStatus(fn)</code></td><td>Register a <code>(phase) =&gt; void</code> callback. Chainable.</td></tr>
-            <tr><td><code>await handle</code></td><td>Resolves to <code>{ media, video }</code> once the records exist.</td></tr>
+            <tr><td><code>await handle</code></td><td>Resolves to <code>{ media, video }</code> once the records exist, plus <code>warning</code> (an Error) when the video was created but its images / tags were not saved.</td></tr>
             <tr><td><code>.whenReady({ intervalMs, timeoutMs })</code></td><td>Polls until the video is playable; resolves with the Thai PBS Video CMS video (<code>embeddedUrl</code> under <code>video.mediaVideo</code>). Default interval 5000ms. Rejects if processing fails, on a 4xx answer, after three failed reads in a row, or after <code>timeoutMs</code> (default 2 hours); call it again to keep waiting.</td></tr>
           </tbody>
         </table>
@@ -256,8 +259,8 @@ player.src = ready.mediaVideo.embeddedUrl;</code></pre>
             <tr><td><code>referenceKey</code></td><td>string | null</td><td>Optional external reference.</td></tr>
             <tr><td><code>programId</code> / <code>seasonId</code> / <code>episodeId</code></td><td>string | null</td><td>Linked program / season / episode.</td></tr>
             <tr><td><code>title</code></td><td>string</td><td>Video title.</td></tr>
-            <tr><td><code>tagline</code></td><td>string</td><td>The description you sent is stored here.</td></tr>
-            <tr><td><code>description</code></td><td>string</td><td>Long description.</td></tr>
+            <tr><td><code>tagline</code></td><td>string</td><td>Short description (<code>shortDescription</code>).</td></tr>
+            <tr><td><code>description</code></td><td>string</td><td>Long description, HTML (<code>longDescription</code>).</td></tr>
             <tr><td><code>images</code> / <code>attachments</code></td><td>EmbeddedMedia[]</td><td>Attached media.</td></tr>
             <tr><td><code>galleryId</code></td><td>string | null</td><td>Linked gallery.</td></tr>
             <tr><td><code>isUsingEpisodeMetadata</code></td><td>boolean</td><td>Inherits metadata from its episode.</td></tr>
@@ -370,8 +373,8 @@ if (res.hasNextPage) {
            <code>video-category</code> for the category, <code>tagIds</code> for tags.</p>
         <p class="hint">Public <code>GET</code>s (<code>/settings/custom-fields</code> +
            <code>/terms</code>) — no token needed. The field spec is fetched once and cached on the
-           cms context. One page of terms (default 100); fine for categories, raise
-           <code>limit</code> for tags.</p>
+           cms context. One page of terms (default 100); fine for categories. For tags use
+           <a href="#searchTags"><code>searchTags()</code></a>.</p>
 <pre class="code" data-lang="javascript"><code>// the 5 categories
 const categories = await uploadManager.listVideoTerms('video-category');
 // [{ id: '681e20e246f78b171cf77d20', slugCode: 'show', label: 'ชมย้อนหลัง' }, …]
@@ -397,7 +400,7 @@ await uploadManager.updateVideo(videoId, { images: [image] });</code></pre>
 
       <!-- uploadImage -->
       <section id="uploadImage" class="ref">
-        <h3><code>uploadImage(file, { parentFolderId? })</code> <span class="badge">async → Media</span></h3>
+        <h3><code>uploadImage(file, { parentFolderId?, useFor? })</code> <span class="badge">async → Media</span></h3>
         <p>Upload an image into the team's media library and get back the media record — hand it to
            <code>upload()</code> / <code>addUploadJobs()</code> / <code>updateVideo()</code> as
            <code>images: [image]</code>. Multipart <code>POST /media/files</code>, the same endpoint
@@ -405,18 +408,28 @@ await uploadManager.updateVideo(videoId, { images: [image] });</code></pre>
         <p class="hint">A video's images can only be set by an update, so passing <code>images</code> to an
            upload attaches them in a follow-up <code>updateVideo()</code> — you'll see an extra
            <code>attaching-images</code> status phase, and it costs a few more requests.</p>
-<pre class="code" data-lang="javascript"><code>const image = await uploadManager.uploadImage(file);   // { id, key, originalUrl, imageSizes, … }
+        <p><code>useFor</code> picks the slot the image fills. Import <code>IMAGE_USE_FOR</code> from <code>sdk.js</code>:</p>
+        <table class="params">
+          <thead><tr><th>Value</th><th>CMS name</th><th>Shown as</th></tr></thead>
+          <tbody>
+            <tr><td><code>IMAGE_USE_FOR.cover</code> (default)</td><td><code>display</code></td><td>The 16:9 cover, 1920 × 1080.</td></tr>
+            <tr><td><code>IMAGE_USE_FOR.cleanCover</code></td><td><code>general-cover</code></td><td>The clean 16:9 cover (no text), 1920 × 1080.</td></tr>
+            <tr><td><code>IMAGE_USE_FOR.social</code></td><td><code>opengraph-image</code></td><td>The share image in the SEO tab, 1200 × 630.</td></tr>
+          </tbody>
+        </table>
+<pre class="code" data-lang="javascript"><code>const cover = await uploadManager.uploadImage(file);   // { id, key, originalUrl, imageSizes, useFor, … }
+const social = await uploadManager.uploadImage(shareFile, { useFor: IMAGE_USE_FOR.social });
 
-uploadManager.addUploadJobs([{ file: videoFile, title: 'My video', images: [image] }]);</code></pre>
+uploadManager.addUploadJobs([{ file: videoFile, title: 'My video', images: [cover, social] }]);</code></pre>
       </section>
 
       <!-- updateVideo -->
       <section id="updateVideo" class="ref">
-        <h3><code>updateVideo(videoId, { title, programId, categoryId, firstAiredAt, publishStatus, publishedAt, images })</code> <span class="badge">async → Video</span></h3>
+        <h3><code>updateVideo(videoId, patch)</code> <span class="badge">async → Video</span></h3>
         <p>Update an existing video. The patch takes anything the CMS video body holds — <code>title</code>,
-           <code>programId</code>, <code>firstAiredAt</code>, <code>seoTitle</code>, … — plus the three the SDK
-           translates for you: <code>categoryId</code>, <code>publishStatus</code>/<code>publishedAt</code> and
-           <code>images</code>. The CMS update is a
+           <code>programId</code>, <code>firstAiredAt</code>, <code>seoTitle</code>, … — plus the ones the SDK
+           translates for you: <code>shortDescription</code>/<code>longDescription</code>, <code>tags</code>,
+           <code>categoryId</code>, <code>publishStatus</code>/<code>publishedAt</code> and <code>images</code>. The CMS update is a
            full <code>PUT</code>, so the SDK fetches the current record, applies your overrides, and sends the
            whole thing back — <strong>everything you don't pass is preserved</strong> (tags, publish state, media, …).</p>
         <table class="params">
@@ -424,12 +437,16 @@ uploadManager.addUploadJobs([{ file: videoFile, title: 'My video', images: [imag
           <tbody>
             <tr><td><code>videoId</code></td><td>string</td><td>The Thai PBS Video CMS video id (e.g. from <code>job.video.id</code>).</td></tr>
             <tr><td><code>title</code></td><td>string?</td><td>New title. Omit to keep the current one.</td></tr>
+            <tr><td><code>shortDescription</code></td><td>string?</td><td>The short text (the CMS <code>tagline</code>) shown in previews and search results. Omit to keep; <code>''</code> clears it.</td></tr>
+            <tr><td><code>longDescription</code></td><td>string?</td><td>The long text (the CMS <code>description</code>), HTML as the CMS editor stores it. Omit to keep; <code>''</code> clears it. Passing <code>description</code> here does the same; on a create, <code>description</code> is the legacy name for the short text.</td></tr>
+            <tr><td><code>tags</code></td><td>(string | Term)[]?</td><td>Labels, or results of <a href="#searchTags"><code>searchTags()</code></a>. A label with no tag yet creates one. Replaces the video's tags; <code>[]</code> removes them. Omit to keep.</td></tr>
+            <tr><td><code>seoTitle</code> / <code>seoDescription</code> / <code>ogTitle</code> / <code>ogDescription</code></td><td>string?</td><td>The SEO tab's text fields, passed through unchanged (also on a create).</td></tr>
             <tr><td><code>programId</code></td><td>string? | null</td><td>Link the video to a program. Omit to keep; pass <code>''</code> or <code>null</code> to unlink.</td></tr>
             <tr><td><code>firstAiredAt</code></td><td>string? | null</td><td>Broadcast date as an ISO timestamp. Omit to keep; <code>''</code> / <code>null</code> makes the CMS fall back to the episode's date, then the publish date, then now.</td></tr>
             <tr><td><code>publishStatus</code></td><td>string?</td><td><code>'draft'</code>, <code>'published'</code> or <code>'scheduled'</code>. Sent as both <code>publishStatus</code> and <code>publishType</code>.</td></tr>
             <tr><td><code>publishedAt</code></td><td>string? | null</td><td>ISO timestamp for when the video goes live. <strong>Required with <code>'scheduled'</code></strong> (the SDK throws without it). On an update, <code>'published'</code> without one gets now and a draft clears it; on a create it's stored as given (<code>null</code> if omitted).</td></tr>
-            <tr><td><code>images</code></td><td>object[]?</td><td>Media records from <a href="#uploadImage"><code>uploadImage()</code></a>, replacing the video's images. <code>useFor</code> defaults to <code>'display'</code>.</td></tr>
-            <tr><td><code>categoryId</code></td><td>string? | null</td><td>The <code>video-category</code> <strong>termId</strong> — see <a href="#listVideoTerms"><code>listVideoTerms()</code></a>. Omit to keep; <code>''</code> / <code>null</code> clears it. Other term fields (tags, …) are preserved untouched.</td></tr>
+            <tr><td><code>images</code></td><td>object[]?</td><td>Media records from <a href="#uploadImage"><code>uploadImage()</code></a>. Each replaces the image in its <code>useFor</code> slot; images in other slots stay. <code>[]</code> removes every image.</td></tr>
+            <tr><td><code>categoryId</code></td><td>string? | null</td><td>The <code>video-category</code> <strong>termId</strong> — see <a href="#listVideoTerms"><code>listVideoTerms()</code></a>. Omit to keep; <code>''</code> / <code>null</code> clears it. Other term fields are preserved untouched.</td></tr>
           </tbody>
         </table>
         <p class="hint">Authenticated with the <code>x-upload-token</code> (same as create). Returns the updated video record.</p>
@@ -443,7 +460,22 @@ await uploadManager.updateVideo(job.video.id, { programId: '6a437c69c0781e4e0825
 await uploadManager.updateVideo(videoId, { title: 'New title', programId });
 
 // set the category (termId from listVideoTerms('video-category'))
-await uploadManager.updateVideo(videoId, { categoryId: '681e20e246f78b171cf77d20' });</code></pre>
+await uploadManager.updateVideo(videoId, { categoryId: '681e20e246f78b171cf77d20' });
+
+// descriptions and tags
+await uploadManager.updateVideo(videoId, { shortDescription: 'สรุป', longDescription: '&lt;p&gt;…&lt;/p&gt;', tags: ['ข่าว', 'เศรษฐกิจ'] });</code></pre>
+      </section>
+
+      <!-- searchTags -->
+      <section id="searchTags" class="ref">
+        <h3><code>searchTags(q, { limit?, nextToken?, prevToken? })</code> <span class="badge">async → Search&lt;Term&gt;</span></h3>
+        <p>Search the tag vocabulary by label (<code>GET /api/v1/terms/search</code>, <code>x-upload-token</code>).
+           Returns your team's tags plus the shared ones as
+           <code>{ data: [{ id, label, slugCode }], nextToken, prevToken, hasNextPage, hasPrevPage }</code>.
+           Pass a result to <code>tags</code> to use an existing tag by id, or pass a plain label.</p>
+        <p class="hint">On a CMS-Two version where upload keys cannot read tags yet, it returns the shared tags only.</p>
+<pre class="code" data-lang="javascript"><code>const { data } = await uploadManager.searchTags('ข่าว');
+await uploadManager.updateVideo(videoId, { tags: [data[0], 'new label'] });</code></pre>
       </section>
 
       <!-- Job type -->
@@ -454,8 +486,9 @@ await uploadManager.updateVideo(videoId, { categoryId: '681e20e246f78b171cf77d20
           <thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
           <tbody>
             <tr><td><code>file</code> / <code>name</code></td><td>File / string</td><td>The source file and its filename.</td></tr>
-            <tr><td><code>title</code> / <code>description</code> / <code>programId</code> / <code>categoryId</code> / <code>firstAiredAt</code> / <code>publishStatus</code> / <code>publishedAt</code></td><td>string</td><td>Metadata for the video record; <code>categoryId</code> is a <code>video-category</code> termId.</td></tr>
-            <tr><td><code>images</code></td><td>object[]</td><td>Records from <code>uploadImage()</code>, attached after the create.</td></tr>
+            <tr><td><code>title</code> / <code>shortDescription</code> / <code>longDescription</code> / <code>programId</code> / <code>categoryId</code> / <code>firstAiredAt</code> / <code>publishStatus</code> / <code>publishedAt</code> / SEO fields</td><td>string</td><td>Metadata for the video record; <code>categoryId</code> is a <code>video-category</code> termId.</td></tr>
+            <tr><td><code>images</code> / <code>tags</code></td><td>array</td><td>Saved with an update right after the create.</td></tr>
+            <tr><td><code>error</code></td><td>Error?</td><td>Set on a <code>completed</code> job whose images / tags were not saved (see <code>onUploadWarning</code>).</td></tr>
             <tr><td><code>status</code></td><td>string</td><td><code>'pending' → 'uploading' → 'creating-media' → 'creating-video' → 'completed'</code> (or <code>'failed'</code>).</td></tr>
             <tr><td><code>progress</code></td><td>object</td><td><code>{ percent }</code> — upload progress.</td></tr>
             <tr><td><code>media</code> / <code>video</code></td><td>object</td><td>The created Thai PBS Video CMS records (set after each step).</td></tr>
@@ -471,16 +504,17 @@ await uploadManager.updateVideo(videoId, { categoryId: '681e20e246f78b171cf77d20
         <table class="params">
           <thead><tr><th>Function</th><th>Description</th></tr></thead>
           <tbody>
-            <tr><td><code>uploadVideo(options)</code></td><td>One-shot: upload + create media + create video. Returns <code>{ media, video }</code>. Same options as the constructor plus <code>file</code>, <code>title</code>, <code>description</code>, <code>programId</code>, <code>categoryId</code>, <code>onProgress</code>, <code>onStatus</code>.</td></tr>
+            <tr><td><code>uploadVideo(options)</code></td><td>One-shot: upload + create media + create video. Returns <code>{ media, video, warning? }</code>. Same options as the constructor plus <code>file</code>, <code>onProgress</code>, <code>onStatus</code> and the video metadata fields.</td></tr>
             <tr><td><code>makeCmsContext({ baseUrl, accessId, secret, log? })</code></td><td>Build the <code>cms</code> context (base URL + credentials + a token cache) the calls below need. The context signs/exchanges tokens on demand and caches the accessToken + teamId.</td></tr>
             <tr><td><code>uploadToByteArkStream(config, file, { title }, onProgress)</code></td><td>Upload the file only; resolves with the raw ByteArk key. You only need this if you're wiring the steps yourself — <code>createMediaVideo</code> consumes it internally.</td></tr>
             <tr><td><code>createMediaVideo(cms, { videoKey, file })</code></td><td>Register the media-video (<code>POST /media/files</code>, sends the token in the <code>x-upload-token</code> header). teamId is filled from the key. Returns the media.</td></tr>
-            <tr><td><code>createVideo(cms, { media, title, tagline, programId, categoryId, firstAiredAt, publishStatus, publishedAt, images })</code></td><td>Create the video record (<code>POST /videos</code>, <code>x-upload-token</code> header), linked to the media. Returns the video. <code>categoryId</code> rides along as <code>internalRelatedTerms</code> — no extra request.</td></tr>
-            <tr><td><code>uploadImage(cms, file, { parentFolderId? })</code></td><td>Upload an image to the media library (multipart <code>POST /media/files</code>, <code>x-upload-token</code>). Returns the media record for <code>images</code>.</td></tr>
+            <tr><td><code>createVideo(cms, { media, title, shortDescription, longDescription, programId, categoryId, firstAiredAt, publishStatus, publishedAt, … })</code></td><td>Create the video record (<code>POST /videos</code>, <code>x-upload-token</code> header), linked to the media. Returns the video. <code>categoryId</code> rides along as <code>internalRelatedTerms</code> — no extra request. Images and tags cannot: set them with <code>updateVideo</code>.</td></tr>
+            <tr><td><code>uploadImage(cms, file, { parentFolderId?, useFor? })</code></td><td>Upload an image to the media library (multipart <code>POST /media/files</code>, <code>x-upload-token</code>). Returns the media record for <code>images</code>.</td></tr>
             <tr><td><code>getVideoById(cms, videoId)</code></td><td>Fetch a video (<code>GET /videos/:videoId</code>, <code>x-upload-token</code>); status + <code>embeddedUrl</code> are under <code>video.mediaVideo</code>.</td></tr>
-            <tr><td><code>updateVideo(cms, videoId, { title, programId, categoryId, firstAiredAt, publishStatus, publishedAt, images })</code></td><td>Update a video (<code>PUT /videos/:videoId</code>, <code>x-upload-token</code>). Fetches + re-sends the full record with your overrides; unspecified fields preserved. Returns the updated video.</td></tr>
+            <tr><td><code>updateVideo(cms, videoId, patch)</code></td><td>Update a video (<code>PUT /videos/:videoId</code>, <code>x-upload-token</code>). Fetches + re-sends the full record with your overrides; unspecified fields preserved. Returns the updated video.</td></tr>
             <tr><td><code>listVideos(cms, options?)</code></td><td>Search/list videos scoped to the key's team(s) (<code>GET /videos/search</code>, Atlas Search, sends the <code>x-upload-token</code>). Cursor-paginated — returns <code>{ data, nextToken, prevToken, hasNextPage, hasPrevPage }</code>. <code>options</code> = query string (limit, nextToken, prevToken, q, sortBy, …).</td></tr>
             <tr><td><code>listPrograms(cms)</code></td><td>List the key's team's programs (team derived from the key).</td></tr>
+            <tr><td><code>searchTags(cms, q, { limit?, nextToken?, prevToken? })</code></td><td>Search tags by label (<code>GET /terms/search</code>, <code>x-upload-token</code>). Returns <code>{ data: [{ id, slugCode, label }], nextToken, prevToken, hasNextPage, hasPrevPage }</code>.</td></tr>
             <tr><td><code>listVideoTerms(cms, fieldName, { limit? })</code></td><td>List one term field's selectable terms (<code>GET /terms?taxonomyIds=…</code>, public). Returns <code>[{ id, slugCode, label }]</code> — <code>id</code> is the termId a video's <code>termIds</code> takes.</td></tr>
           </tbody>
         </table>
@@ -553,7 +587,11 @@ const fresh = await getVideoById(cms, video.id);</code></pre>
         <label><span data-i18n="label.category">Category</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.category">(optional — the video-category termId)</span></label>
         <select id="category"><option value="" data-i18n="opt.none">— none —</option></select>
         <label data-i18n="label.title">Title</label><input id="title" placeholder="video title" />
-        <label data-i18n="label.description">Description</label><input id="description" placeholder="video description" />
+        <label data-i18n="label.shortDescription">Short description</label><input id="shortDescription" placeholder="one or two lines" />
+        <label><span data-i18n="label.longDescription">Long description</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.longDescription">(optional — HTML, as the CMS editor stores it)</span></label>
+        <textarea id="longDescription" rows="3" placeholder="&lt;p&gt;…&lt;/p&gt;"></textarea>
+        <label><span data-i18n="label.tags">Tags</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.tags">(optional — comma-separated labels; a new label becomes a new tag)</span></label>
+        <input id="tags" placeholder="ข่าว, sport" />
         <div class="row" style="align-items:flex-end">
           <div>
             <label data-i18n="label.firstAiredAt">First aired at</label>
@@ -575,6 +613,19 @@ const fresh = await getVideoById(cms, video.id);</code></pre>
         </div>
         <label><span data-i18n="label.coverImage">Cover image</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.coverImage">(optional — uploaded to the media library, then attached)</span></label>
         <input id="image" type="file" accept="image/*" />
+        <label><span data-i18n="label.socialImage">Social image</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.socialImage">(optional — the share image in the CMS SEO tab, 1200 × 630)</span></label>
+        <input id="socialImage" type="file" accept="image/*" />
+        <details class="seo">
+          <summary data-i18n="label.seo">SEO text (optional)</summary>
+          <div class="row">
+            <div><label>seoTitle</label><input id="seoTitle" /></div>
+            <div><label>seoDescription</label><input id="seoDescription" /></div>
+          </div>
+          <div class="row">
+            <div><label>ogTitle</label><input id="ogTitle" /></div>
+            <div><label>ogDescription</label><input id="ogDescription" /></div>
+          </div>
+        </details>
         <label data-i18n="label.file">Video file</label><input id="file" type="file" accept="video/*" />
         <p class="hint" data-i18n="hint.video">One click: uploads the file → registers the media in Thai PBS Video CMS → creates the video record.</p>
       </section>
@@ -620,6 +671,12 @@ const fresh = await getVideoById(cms, video.id);</code></pre>
         <label>Video ID</label><input id="updVideoId" placeholder="video id (e.g. 6a55c6ae…)" />
         <label>New title <span style="font-weight:400;color:var(--muted)">(leave blank to keep current)</span></label>
         <input id="updTitle" placeholder="new title" />
+        <label>Short description <span style="font-weight:400;color:var(--muted)">(leave blank to keep current)</span></label>
+        <input id="updShortDescription" />
+        <label>Long description <span style="font-weight:400;color:var(--muted)">(HTML; leave blank to keep current)</span></label>
+        <textarea id="updLongDescription" rows="3"></textarea>
+        <label>Tags <span style="font-weight:400;color:var(--muted)">(comma-separated; replaces the video's tags; leave blank to keep them)</span></label>
+        <input id="updTags" />
         <label>Program</label>
         <div class="row" style="align-items:flex-end">
           <div style="flex:1 1 100%">
@@ -656,6 +713,8 @@ const fresh = await getVideoById(cms, video.id);</code></pre>
         </div>
         <label data-i18n="label.coverImage">Cover image</label>
         <input id="updImage" type="file" accept="image/*" />
+        <label>Social image</label>
+        <input id="updSocialImage" type="file" accept="image/*" />
         <button type="button" id="updateVideoBtn" class="btn-primary" style="margin-top:12px">Update video</button>
         <div><span id="updStatus" class="status"></span></div>
       </section>
@@ -666,6 +725,17 @@ const fresh = await getVideoById(cms, video.id);</code></pre>
         <p class="hint" data-i18n="terms.desc">The termIds of the <code>video-category</code> field. Public endpoint — only the CMS base URL above is used, no credentials.</p>
         <button type="button" id="loadCategories" class="btn-ghost" data-i18n="btn.loadCategories">List categories</button>
         <div id="termResult" class="video-list"></div>
+      </section>
+
+      <!-- ── Tag search demo — searchTags(q) ── -->
+      <section class="card" style="margin-top:24px">
+        <h3><span data-i18n="tags.title">Find tags</span></h3>
+        <p class="hint" data-i18n="tags.desc">Searches the tag vocabulary with your key (searchTags). Click a tag to add it to the upload's Tags field.</p>
+        <div class="row" style="align-items:flex-end">
+          <div><label data-i18n="list.search">Search</label><input id="tagQuery" placeholder="ข่าว…" /></div>
+          <button type="button" id="searchTagsBtn" class="btn-ghost" data-i18n="btn.searchTags">Search tags</button>
+        </div>
+        <div id="tagResult" class="video-list"></div>
       </section>
     </main>
   </div>

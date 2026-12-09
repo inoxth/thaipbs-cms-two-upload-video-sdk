@@ -4,7 +4,7 @@
 import { VideoUploadManager } from 'https://cdn.jsdelivr.net/npm/@byteark/video-upload-sdk@1.3.5/+esm';
 
 // Matches the GitHub release tag; CHANGELOG.md lists what each version changed.
-export const SDK_VERSION = '1.0.1';
+export const SDK_VERSION = '1.1.0';
 
 /*
   Usage — construct once, queue files, then start():
@@ -24,10 +24,11 @@ export const SDK_VERSION = '1.0.1';
       onUploadProgress: (job, progress) => {},   // a video upload has progress ({ percent })
       onUploadCompleted: (job) => {},            // a video's records now exist in Thai PBS Video CMS
       onUploadFailed: (job, error) => {},        // a video failed; the queue continues
+      onUploadWarning: (job, error) => {},       // created, but images/tags were not saved (job.error)
       onVideosCreated: (videoIds) => {},         // all queued videos are created in Thai PBS Video CMS (their ids)
     });
 
-    uploadManager.addUploadJobs(fileList);       // FileList, or [{ file, title, description, programId }]
+    uploadManager.addUploadJobs(fileList);       // FileList, or [{ file, title, shortDescription, tags, … }]
     const [job] = await uploadManager.start();   // resolves when the queue is drained
 
   Then poll until a video is playable (a webhook flips its status while it processes):
@@ -67,23 +68,26 @@ export class CmsTwoSdk {
     onUploadProgress,            // (job, progress) — progress: { percent }
     onUploadCompleted,           // (job) — this job's media + video records exist in Thai PBS Video CMS
     onUploadFailed,              // (job, error) — this job failed; the queue continues
+    onUploadWarning,             // (job, error) — the video exists but its images/tags were not saved
     onVideosCreated,             // (videoIds) — Thai PBS Video CMS video ids, after start() drains the queue
-    onStatus,                    // (job, phase) — 'uploading' | 'creating-media' | 'creating-video'
+    onStatus,                    // (job, phase) — 'uploading' | 'creating-media' | 'creating-video' | 'attaching-images'
   }) {
     this.byteark = byteark;
     // One context per SDK instance, so the exchanged accessToken + teamId are cached across calls.
     this.cms = makeCmsContext(cms);
-    this.callbacks = { onUploadProgress, onUploadCompleted, onUploadFailed, onVideosCreated, onStatus };
+    this.callbacks = { onUploadProgress, onUploadCompleted, onUploadFailed, onUploadWarning, onVideosCreated, onStatus };
     this.jobQueue = [];
   }
 
   // Queue files for upload. Accepts a FileList / File[], or objects of { file } plus any video
-  // metadata createVideo takes (title, description, programId, categoryId, firstAiredAt,
-  // publishStatus, publishedAt, images — see the docs). Returns the created jobs; call start().
+  // metadata (title, shortDescription, longDescription, tags, programId, categoryId, firstAiredAt,
+  // publishStatus, publishedAt, images, seoTitle, … — see the docs). `description` is the legacy
+  // name for shortDescription. Returns the created jobs; call start().
   addUploadJobs(files) {
     const jobs = Array.from(files, (f) => (f instanceof File ? { file: f } : f))
       .map(({ file, ...meta }) => {
         assertPublishable(meta);  // fail here, not after the file has gone up
+        assertTags(meta.tags);
         return {
           ...meta,
           file,
@@ -130,16 +134,16 @@ export class CmsTwoSdk {
 
           job.status = 'creating-video'; cb.onStatus?.(job, 'creating-video');
           // Everything on the job that isn't upload bookkeeping is video metadata.
-          const { file, name, status, progress, media, video, description, images, ...meta } = job;
+          const { file, name, status, progress, media, video, description, images, tags, ...meta } = job;
           job.video = await createVideo(cms, { ...meta, media: job.media, tagline: description });
-          if (images?.length) {                  // create can't carry images — attach them after
-            cb.onStatus?.(job, 'attaching-images');
-            job.video = await updateVideo(cms, job.video.id, { images });
-          }
+          const details = await attachDetails(cms, job.video, { images, tags }, (phase) => cb.onStatus?.(job, phase));
+          job.video = details.video;
 
           job.status = 'completed';
           createdVideoIds.push(job.video.id);
+          if (details.warning) job.error = details.warning;
           cb.onUploadCompleted?.(job);
+          if (details.warning) cb.onUploadWarning?.(job, details.warning);
         } catch (error) {
           job.status = 'failed';
           cb.onUploadFailed?.(job, error);
@@ -152,7 +156,7 @@ export class CmsTwoSdk {
   }
 
   // Starts the upload and returns a job handle: attach .onProgress/.onStatus, await it for the
-  // created records, or await .whenReady() for the playable video.
+  // created records ({ media, video, warning? }), or await .whenReady() for the playable video.
   upload(file, meta = {}) {
     const listeners = { progress: [], status: [] };
 
@@ -171,7 +175,7 @@ export class CmsTwoSdk {
     return {
       onProgress(fn) { listeners.progress.push(fn); return this; },
       onStatus(fn) { listeners.status.push(fn); return this; },
-      // awaitable: `await myVideo` → { media, video }
+      // awaitable: `await myVideo` → { media, video, warning? }
       then: (...a) => done.then(...a),
       catch: (...a) => done.catch(...a),
       finally: (...a) => done.finally(...a),
@@ -226,9 +230,15 @@ export class CmsTwoSdk {
   }
 
   // Upload an image into the team's media library; hand the result to upload()/updateVideo() as
-  // `images: [image]`.
+  // `images: [image]`. options.useFor picks where it shows (IMAGE_USE_FOR; default the cover).
   uploadImage(file, options = {}) {
     return uploadImage(this.cms, file, options);
+  }
+
+  // Search the tag vocabulary by label. Returns { data: [{ id, slugCode, label }], nextToken,
+  // prevToken, hasNextPage, hasPrevPage }; pass a cursor back in `options` to page.
+  searchTags(q, options = {}) {
+    return searchTags(this.cms, q, options);
   }
 
   // Update a video's fields: fetches the current record and PUTs it back with your overrides, so
@@ -240,7 +250,7 @@ export class CmsTwoSdk {
 
 // ── the underlying one-shot function (CmsTwoSdk.upload wraps this) ───────────────────
 export async function uploadVideo({
-  file, title, description, images,
+  file, title, description, images, tags,
   byteark,                     // { formId, formSecret, projectKey }
   cms: cmsOptions,             // { baseUrl, accessId, secret, log? }  — or an already-built context
   onProgress = () => {},
@@ -253,6 +263,7 @@ export async function uploadVideo({
   // 0) validate the credential and the metadata first — both BEFORE the ByteArk upload, so a bad
   // accessId/secret or a half-specified publish never leaves an orphaned video in the stream.
   assertPublishable(meta);
+  assertTags(tags);
   await getAuth(cms);
 
   // 1) upload the file to the media service (videoKey is the raw ByteArk key — used only internally)
@@ -265,16 +276,25 @@ export async function uploadVideo({
 
   // 3) create the Video record with the metadata (title / description / program / …)
   onStatus('creating-video');
-  let video = await createVideo(cms, { ...meta, media, title, tagline: description });
+  const created = await createVideo(cms, { ...meta, media, title, tagline: description });
 
-  // 4) images can't ride along on a create, so attach them with an update
-  if (images?.length) {
-    onStatus('attaching-images');
-    video = await updateVideo(cms, video.id, { images });
-  }
+  // 4) images and tag labels can't ride along on a create, so they follow in an update
+  const { video, warning } = await attachDetails(cms, created, { images, tags }, onStatus);
 
   onStatus('done');
-  return { media, video };
+  return { media, video, ...(warning ? { warning } : {}) };
+}
+
+// The video already exists when this runs, so a failure comes back as a warning instead of failing
+// the upload: retrying is updateVideo(video.id, { images, tags }), never a second file upload.
+async function attachDetails(cms, video, { images, tags }, onStatus) {
+  if (!images?.length && !tags?.length) return { video };
+  onStatus('attaching-images');
+  try {
+    return { video: await updateVideo(cms, video.id, { images, tags }) };
+  } catch (warning) {
+    return { video, warning };
+  }
 }
 
 // ════════════════════════════════════════════════════════════════════════════════════
@@ -476,9 +496,10 @@ export async function createMediaVideo(cms, { videoKey, file }) {
 // Create the Video record from that media-video. The video item is the media's data
 // + metaInfo; passing media.id links the two (so the webhook's status also reaches the video).
 // `categoryId` is a video-category termId; the create endpoint takes terms as internalRelatedTerms
-// (it ignores metaInfo.termIds), so it goes in with the same request. Images are the one thing the
-// create body can't carry — it always stores images: [] — so callers attach those with updateVideo.
-export async function createVideo(cms, { media, title, tagline, programId, categoryId, publishStatus, publishedAt, ...meta }) {
+// (it ignores metaInfo.termIds), so it goes in with the same request. The create body can't carry
+// images (it always stores images: []) or tag labels (internalRelatedTerms takes termIds only), so
+// callers attach those with updateVideo.
+export async function createVideo(cms, { media, title, tagline, shortDescription, longDescription, programId, categoryId, publishStatus, publishedAt, ...meta }) {
   const json = await authedWrite(cms, 'POST', '/videos', (teamId) => ({
     teamId,
     videos: [{
@@ -504,7 +525,8 @@ export async function createVideo(cms, { media, title, tagline, programId, categ
       metaInfo: {
         ...meta,                                 // firstAiredAt, seoTitle, … — the CMS reads them here
         title,
-        tagline,                                 // description is stored as `tagline`
+        tagline: shortDescription ?? tagline,
+        ...(longDescription !== undefined ? { description: longDescription } : {}),
         programId: programId || null,
         ...publishFields(publishStatus, publishedAt),
       },
@@ -514,10 +536,14 @@ export async function createVideo(cms, { media, title, tagline, programId, categ
   return json.videos[0];
 }
 
+// Where the CMS shows a video image: the 16:9 cover, the clean 16:9 cover, and the social-share
+// image in the SEO tab. Values are the CMS's own useFor names.
+export const IMAGE_USE_FOR = { cover: 'display', cleanCover: 'general-cover', social: 'opengraph-image' };
+
 // Upload an image to the team's media library (multipart POST /media/files — the same endpoint and
 // permission as the video media). Hand the result to createVideo/updateVideo as `images: [image]`.
-export function uploadImage(cms, file, { parentFolderId = '' } = {}) {
-  return authedWrite(cms, 'POST', '/media/files', (teamId) => {
+export async function uploadImage(cms, file, { parentFolderId = '', useFor = IMAGE_USE_FOR.cover } = {}) {
+  const record = await authedWrite(cms, 'POST', '/media/files', (teamId) => {
     const form = new FormData();
     form.append('type', 'image');
     form.append('teamId', teamId);
@@ -526,6 +552,7 @@ export function uploadImage(cms, file, { parentFolderId = '' } = {}) {
     form.append('file', file, file.name);
     return form;
   });
+  return { ...record, useFor };
 }
 
 // Look up a video by its id (poll until video.mediaVideo.mediaVideoStatus is 'completed').
@@ -538,26 +565,53 @@ export function getVideoById(cms, videoId) {
 // Update an existing video. The CMS update is a full PUT, so we fetch the current video, override
 // the fields you pass and send the whole record back — everything else is preserved. The patch
 // takes anything the CMS video body holds (title, programId, firstAiredAt, seoTitle, …) plus the
-// three the SDK translates: categoryId (a video-category termId), publishStatus/publishedAt, and
-// images (records from uploadImage). Pass '' to clear a field.
-export async function updateVideo(cms, videoId, { categoryId, publishStatus, publishedAt, images, ...patch } = {}) {
+// ones the SDK translates: shortDescription/longDescription, categoryId (a video-category termId),
+// tags (labels or searchTags() results), publishStatus/publishedAt, and images (records from
+// uploadImage). Pass '' to clear a field.
+export async function updateVideo(cms, videoId, { categoryId, tags, shortDescription, longDescription, publishStatus, publishedAt, images, ...patch } = {}) {
   assertPublishable({ publishStatus, publishedAt });   // before the round-trips, not during them
+  assertTags(tags);
   // The two GETs are independent. The spec bridges term names: the update body keys terms
   // by reqBodyFieldName (e.g. "tagIds") but the GET returns them under resBodyFieldName ("tags"),
   // so without it the PUT would clear the terms.
-  const [current, keyMap] = await Promise.all([getVideoById(cms, videoId), getVideoTermFieldMap(cms)]);
-  const termIds = termsToTermIds(current.terms, keyMap);
+  const [current, termFields] = await Promise.all([getVideoById(cms, videoId), getVideoTermFields(cms)]);
+  const termIds = termsToTermIds(current.terms, termFields);
   if (categoryId) termIds[CATEGORY_FIELD] = { value: categoryId, isCreated: true };
   else if (categoryId !== undefined) delete termIds[CATEGORY_FIELD];
+  if (tags !== undefined) termIds[tagField(termFields).reqBodyFieldName] = tags.map(toTagInput).filter((t) => t.value);
+  if (shortDescription !== undefined) patch.tagline = shortDescription;
+  if (longDescription !== undefined) patch.description = longDescription;
   return authedWrite(cms, 'PUT', '/videos/' + videoId, () => ({
     ...current,
     // '' clears a field (the CMS stores null); everything else goes through as given.
     ...Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v === '' ? null : v])),
     ...publishFields(publishStatus, publishedAt),
-    ...(images !== undefined ? { images: images.map(toEmbeddedImage) } : {}),
+    ...(images !== undefined ? { images: mergeImages(current.images, images) } : {}),
     termIds,
   }));
 }
+
+// A label goes in as { isCreated: false }: the CMS finds the tag with that label or creates it.
+// A term object (from searchTags) goes in by id.
+const toTagInput = (tag) => (typeof tag === 'string'
+  ? { value: tag.trim(), isCreated: false }
+  : { value: tag.id, isCreated: true });
+
+// The tag field is found by its spec key, the tag taxonomy's slug the CMS seeds it with; its
+// request name ('tagIds' in the default spec) and taxonomy come from the spec.
+const TAG_FIELD_KEY = 'tag';
+function tagField(termFields) {
+  const field = termFields.find((s) => s.key === TAG_FIELD_KEY);
+  if (!field) throw sdkError('cms', 'The CMS video field spec has no tag field.');
+  return field;
+}
+
+// Passing images replaces only the slots (useFor) they fill, so setting the social image keeps
+// the cover an editor chose. An empty list clears every image.
+const mergeImages = (current = [], images) => {
+  const next = images.map(toEmbeddedImage);
+  return next.length ? [...current.filter((i) => !next.some((n) => n.useFor === i.useFor)), ...next] : [];
+};
 
 // ponytail: the category is just one term field, hardcoded because it's the only one with a
 // first-class option. Anything else goes through termIds directly.
@@ -576,6 +630,13 @@ function assertPublishable({ publishStatus, publishedAt } = {}) {
   }
 }
 
+// Checked before the upload: otherwise a bad value only surfaces in the update after the create.
+function assertTags(tags) {
+  if (tags !== undefined && !Array.isArray(tags)) {
+    throw sdkError('cms', "tags must be an array of labels or searchTags() results, e.g. ['ข่าว'].");
+  }
+}
+
 // publishStatus 'draft' | 'published' | 'scheduled'. publishType rides along because the CMS reads
 // both. publishedAt is when it goes live: required for 'scheduled'; on an update the CMS fills in
 // now for a 'published' without one (and clears it for a draft), but a create stores it as null.
@@ -587,7 +648,7 @@ const publishFields = (publishStatus, publishedAt) => {
 };
 
 // A video's `images` entries are media records; `useFor` says where the CMS shows them.
-const toEmbeddedImage = (image) => ({ ...image, type: 'image', useFor: 'display' });
+const toEmbeddedImage = (image) => ({ ...image, type: 'image', useFor: image.useFor || IMAGE_USE_FOR.cover });
 
 // Fetch (and cache) the video's term-field specs. Public endpoint, no token. The *promise* is
 // cached, so concurrent first-callers share one request instead of each firing their own.
@@ -609,16 +670,6 @@ async function publicGet(cms, path) {
   return json;
 }
 
-// resBodyFieldName → reqBodyFieldName. Only "tags"/"primaryTags" differ in the default spec,
-// but we read it from the server so custom specs work too.
-async function getVideoTermFieldMap(cms) {
-  const map = {};
-  for (const s of await getVideoTermFields(cms)) {
-    if (s.resBodyFieldName && s.reqBodyFieldName) map[s.resBodyFieldName] = s.reqBodyFieldName;
-  }
-  return map;
-}
-
 // List the selectable terms of one video term field — e.g. listVideoTerms(cms, 'video-category')
 // returns the 5 categories. Public endpoint, no token. Returns [{ id, slugCode, label }] — `id` is
 // the termId a video's termIds / internalRelatedTerms takes.
@@ -627,19 +678,32 @@ export async function listVideoTerms(cms, fieldName, { limit = 100 } = {}) {
   if (!field) throw sdkError('cms', 'No video term field named ' + fieldName + '.');
   const qs = new URLSearchParams({ taxonomyIds: field.taxonomyId, limit });
   const { data = [] } = await publicGet(cms, '/terms?' + qs);
-  // ponytail: one page. Taxonomies here are small (category = 5); paginate if tags ever need it.
-  return data.map((t) => ({ id: t.id, slugCode: t.slugCode, label: t.label }));
+  // ponytail: one page. Fine for small taxonomies (category = 5); tags go through searchTags.
+  return data.map(toTermSummary);
+}
+
+const toTermSummary = (t) => ({ id: t.id, slugCode: t.slugCode, label: t.label });
+
+// Search the tag vocabulary by label (GET /terms/search, cursor-paginated). Sends the token, so the
+// CMS answers the key's team's tags plus the shared ones. Returns { data: [{ id, slugCode, label }],
+// nextToken, prevToken, hasNextPage, hasPrevPage }.
+export async function searchTags(cms, q = '', { limit = 20, nextToken, prevToken } = {}) {
+  const { taxonomyId } = tagField(await getVideoTermFields(cms));
+  const qs = new URLSearchParams({ taxonomyId, limit });
+  for (const [k, v] of Object.entries({ q: q.trim(), nextToken, prevToken })) if (v) qs.set(k, v);
+  const res = await authedGet(cms, '/terms/search?' + qs);
+  return { ...res, data: res.data.map(toTermSummary) };
 }
 
 // Convert the GET response's `terms` object (keyed by resBodyFieldName, holding full term objects)
 // into the update body's `termIds` (keyed by reqBodyFieldName, holding { value, isCreated } objects).
 // Existing terms go back as { value: <termId>, isCreated: true }. Preserves each field's
 // single/array shape. Empty terms → {}.
-function termsToTermIds(terms, keyMap) {
+function termsToTermIds(terms, termFields) {
   const toEntry = (t) => ({ value: (t && (t.id ?? t.docId ?? t.value)) ?? t, isCreated: true });
   const out = {};
   for (const [resKey, val] of Object.entries(terms || {})) {
-    const reqKey = keyMap[resKey] || resKey;
+    const reqKey = termFields.find((s) => s.resBodyFieldName === resKey)?.reqBodyFieldName || resKey;
     if (Array.isArray(val)) out[reqKey] = val.map(toEntry);
     else if (val && typeof val === 'object') out[reqKey] = toEntry(val);
   }

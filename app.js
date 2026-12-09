@@ -28,6 +28,11 @@ const uploader = (callbacks = {}) => new CmsTwoSdk({
     formSecret: $('formSecret').value.trim(),
     projectKey: $('projectKey').value.trim(),
   },
+  bytearkAudio: {
+    formId: $('audioFormId').value.trim(),
+    formSecret: $('audioFormSecret').value.trim(),
+    projectKey: $('audioProjectKey').value.trim(),
+  },
   cms: {
     baseUrl: $('cmsBase').value,
     accessId: $('accessId').value.trim(),
@@ -35,6 +40,19 @@ const uploader = (callbacks = {}) => new CmsTwoSdk({
     log,
   },
   ...callbacks,
+});
+
+// The Video details card's metadata, shared by the video and audio uploads.
+const formMetadata = () => ({
+  shortDescription: $('shortDescription').value.trim(),
+  longDescription: $('longDescription').value.trim(),
+  tags: tagsFrom('tags'),
+  ...Object.fromEntries(SEO_FIELDS.map((id) => [id, $(id).value.trim()])),
+  programId: $('program').value,
+  categoryId: $('category').value,
+  firstAiredAt: isoFrom('firstAiredAt'),
+  publishStatus: $('publishStatus').value,
+  publishedAt: isoFrom('publishedAt'),
 });
 
 // ── main flow: ONE call to the SDK does upload → create media → create video ─────────
@@ -80,15 +98,7 @@ async function handleUpload() {
     uploadManager.addUploadJobs([{
       file,
       title: $('title').value.trim() || file.name,
-      shortDescription: $('shortDescription').value.trim(),
-      longDescription: $('longDescription').value.trim(),
-      tags: tagsFrom('tags'),
-      ...Object.fromEntries(SEO_FIELDS.map((id) => [id, $(id).value.trim()])),
-      programId: $('program').value,
-      categoryId: $('category').value,
-      firstAiredAt: isoFrom('firstAiredAt'),
-      publishStatus: $('publishStatus').value,
-      publishedAt: isoFrom('publishedAt'),
+      ...formMetadata(),
       images: images.length ? images : undefined,
     }]);
     const [job] = await uploadManager.start();   // resolves when the queue is drained
@@ -341,6 +351,25 @@ $('loadCategories').addEventListener('click', async () => {
     log(t('log.loadedTerms', terms.length));
   } catch (e) { out.innerHTML = ''; alert(t('alert.loadFailed', e.message)); }
   finally { btn.disabled = false; btn.textContent = t('btn.loadCategories'); }
+});
+
+// ── audio upload: the podcast ByteArk project, then the audio record + RSS source copy ──
+$('uploadAudioBtn').addEventListener('click', async () => {
+  const file = $('audioFile').files[0];
+  if (!file) return alert(t('alert.pickAudio'));
+  if (!$('accessId').value.trim() || !$('secret').value.trim()) return alert(t('alert.enterCreds'));
+  const btn = $('uploadAudioBtn'); btn.disabled = true;
+  const status = (text, kind = 'info') => { $('audioStatus').className = 'status ' + kind; $('audioStatus').textContent = text; };
+  $('audioBar').hidden = false; $('audioBar').value = 0;
+  try {
+    const { audio, warning } = await uploader().uploadAudio(file, { title: $('title').value.trim() || undefined, ...formMetadata() })
+      .onProgress((pct) => { $('audioBar').value = Math.round(pct); status(t('status.uploadingPct', Math.round(pct))); })
+      .onStatus((phase) => status(phase + '…'));
+    log('audio id: ' + audio.id);
+    if (warning) { status(t('status.audioWarning'), 'err'); log(String(warning)); }
+    else status(t('status.audioDone'), 'ok');
+  } catch (e) { status(t('status.error'), 'err'); log(String(e)); }
+  finally { btn.disabled = false; }
 });
 
 // ── tag search: click a result to add its label to the upload's Tags field ───────────

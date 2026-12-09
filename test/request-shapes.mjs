@@ -11,7 +11,13 @@ registerHooks({
     ? { shortCircuit: true, url: 'data:text/javascript,export class VideoUploadManager { constructor(o) { return globalThis.fakeUploadManager(o); } }' }
     : next(specifier, context)),
 });
-const { CmsTwoSdk, SDK_VERSION, IMAGE_USE_FOR } = await import('../sdk.js');
+const { CmsTwoSdk, SDK_VERSION, IMAGE_USE_FOR, uploadToByteArkStream } = await import('../sdk.js');
+
+// The runner fails a check that leaves one of the SDK's intervals running.
+const liveIntervals = new Set();
+const [trackedSetInterval, trackedClearInterval] = [globalThis.setInterval, globalThis.clearInterval];
+globalThis.setInterval = (fn, ms) => { const t = trackedSetInterval(fn, ms); liveIntervals.add(t); return t; };
+globalThis.clearInterval = (t) => { liveIntervals.delete(t); trackedClearInterval(t); };
 
 const SECRET = 'test-secret';
 const TOKEN = 'access-token-1';
@@ -25,7 +31,7 @@ function fakeCms(routes) {
     const method = init.method || 'GET';
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body;
     const path = u.pathname.replace('/api/v1', '');
-    calls.push({ method, path, query: u.searchParams, headers: init.headers || {}, body });
+    calls.push({ method, path, query: u.searchParams, headers: init.headers || {}, body, signal: init.signal });
     const handler = {
       'POST /upload-tokens': () => [200, { accessToken: TOKEN, teamId: TEAM, expiresAt: new Date(Date.now() + 300e3).toISOString() }],
       ...routes,
@@ -37,14 +43,37 @@ function fakeCms(routes) {
 }
 
 // ByteArk stand-in that "uploads" instantly and reports this key.
+// ByteArk stand-in shaped like its uploader 1.3.5: a job queue, and a start() that plays the
+// upload through `onStart(job, options)`. By default the upload completes at once. Like the real
+// one, a failure only marks the job; onUploadFailed is never called.
 let bytearkUploadCount = 0;
-const bytearkUploads = (key) => (globalThis.fakeUploadManager = (o) => ({
-  addUploadJobs: async () => {},
-  start: async () => { bytearkUploadCount++; o.onUploadCompleted({ uploadId: key }); },
-}));
+const fakeByteArk = (onStart = (job, o) => { job.status = 'completed'; o.onUploadCompleted(job); }, { queues = true } = {}) => {
+  const seen = { cancelled: [], options: null };
+  globalThis.fakeUploadManager = (o) => {
+    const queue = [];
+    seen.options = o;
+    return {
+      addUploadJobs: async ([{ file }]) => { if (queues) queue.push({ uploadId: 'bk-1', file, status: 'pending' }); },
+      getJobQueue: () => queue,
+      start: async () => { bytearkUploadCount++; onStart(queue[0], o); },
+      cancelUploadById: async (id) => { seen.cancelled.push(id); },
+    };
+  };
+  return seen;
+};
+
+// Runs fn with the watchdog's 2 s timer firing every 1 ms and each tick advancing the clock a minute.
+async function fastClock(fn) {
+  const [realSetInterval, realNow] = [globalThis.setInterval, Date.now];
+  let now = realNow();
+  Date.now = () => now;
+  globalThis.setInterval = (f) => realSetInterval(() => { now += 60_000; f(); }, 1);
+  try { return await fn(); } finally { [globalThis.setInterval, Date.now] = [realSetInterval, realNow]; }
+}
 
 const newSdk = (callbacks = {}) => new CmsTwoSdk({
   byteark: { formId: 'f', formSecret: 's', projectKey: 'p' },
+  bytearkAudio: { formId: 'podcast-f', formSecret: 'podcast-s', projectKey: 'podcast-p' },
   cms: { baseUrl: 'https://cms.test/', accessId: 'acc-1', secret: SECRET },
   ...callbacks,
 });
@@ -66,6 +95,12 @@ const updateRoutes = (put = (b) => [200, b]) => ({
   'GET /settings/custom-fields': () => [200, SPEC],
   'PUT /videos/media-1': put,
 });
+const AUDIO_ROUTES = {
+  'POST /audios/source-upload-url': () => [200, { sourceKey: 'audios/0123456789abcdef01234567.mp3', uploadUrl: 'https://bucket.test/audios/x.mp3?sig=1' }],
+  'PUT /audios/x.mp3': () => [200, {}],
+  'POST /audios': (b) => [201, { audios: [{ ...b.audios[0], id: 'aud-1' }] }],
+  'POST /audios/aud-1/source': () => [200, { attached: true }],
+};
 const createRoutes = {
   'POST /media/files': () => [200, { videos: [MEDIA] }],
   'POST /videos': (b) => [200, { videos: [{ ...b.videos[0], id: 'media-1' }] }],
@@ -99,7 +134,7 @@ const checks = {
   },
 
   async 'create body: description is the short text, metadata rides in metaInfo'() {
-    bytearkUploads('bk-1');
+    fakeByteArk();
     const calls = fakeCms(createRoutes);
     const sdk = newSdk();
     sdk.addUploadJobs([{ file: file(), title: 'T', description: 'short', programId: 'p1', categoryId: 'cat-1', seoTitle: 'S', publishStatus: 'published' }]);
@@ -141,7 +176,7 @@ const checks = {
   },
 
   async 'images attach with an update right after the create'() {
-    bytearkUploads('bk-1');
+    fakeByteArk();
     const calls = fakeCms({ ...createRoutes, ...updateRoutes() });
     const sdk = newSdk();
     sdk.addUploadJobs([{ file: file(), images: [{ id: 'img-1', type: 'image' }] }]);
@@ -151,7 +186,7 @@ const checks = {
   },
 
   async 'whenReady rejects on a failed read instead of polling forever'() {
-    bytearkUploads('bk-1');
+    fakeByteArk();
     let reads = 0;
     fakeCms({ ...createRoutes, 'GET /videos/media-1': () => { reads++; return [404, { message: 'Video media-1 not found' }]; } });
     await assert.rejects(newSdk().upload(file()).whenReady({ intervalMs: 1 }), /not found/);
@@ -159,7 +194,7 @@ const checks = {
   },
 
   async 'whenReady gives up after timeoutMs'() {
-    bytearkUploads('bk-1');
+    fakeByteArk();
     fakeCms({ ...createRoutes, 'GET /videos/media-1': () => [200, DRAFT] });
     await assert.rejects(newSdk().upload(file()).whenReady({ intervalMs: 1, timeoutMs: 0 }), /still processing/);
   },
@@ -220,12 +255,12 @@ const checks = {
   },
 
   async 'whenReady waits through server errors, and gives up after three failed reads in a row'() {
-    bytearkUploads('bk-1');
+    fakeByteArk();
     const answers = [[502, {}], [503, {}], [200, { ...DRAFT, mediaVideo: { mediaVideoStatus: 'completed' } }]];
     fakeCms({ ...createRoutes, 'GET /videos/media-1': () => answers.shift() });
     assert.equal((await newSdk().upload(file()).whenReady({ intervalMs: 1 })).mediaVideo.mediaVideoStatus, 'completed');
 
-    bytearkUploads('bk-1');
+    fakeByteArk();
     let reads = 0;
     fakeCms({ ...createRoutes, 'GET /videos/media-1': () => { reads++; throw new TypeError('fetch failed'); } });
     await assert.rejects(newSdk().upload(file()).whenReady({ intervalMs: 1 }), { source: 'cms', message: /could not be reached: fetch failed/ });
@@ -233,7 +268,7 @@ const checks = {
   },
 
   async 'create maps shortDescription/longDescription and passes SEO fields through'() {
-    bytearkUploads('bk-1');
+    fakeByteArk();
     const calls = fakeCms(createRoutes);
     const sdk = newSdk();
     const seo = { seoTitle: 'st', seoDescription: 'sd', ogTitle: 'ot', ogDescription: 'od' };
@@ -251,7 +286,7 @@ const checks = {
   },
 
   async 'tags on create go in the follow-up update as labels, under the spec request name'() {
-    bytearkUploads('bk-1');
+    fakeByteArk();
     const calls = fakeCms({ ...createRoutes, ...updateRoutes() });
     const sdk = newSdk();
     sdk.addUploadJobs([{ file: file(), tags: ['ข่าว', ' sport ', ''] }]);
@@ -297,7 +332,7 @@ const checks = {
   },
 
   async 'a failed details update keeps the job completed, sets job.error and fires onUploadWarning once'() {
-    bytearkUploads('bk-1');
+    fakeByteArk();
     bytearkUploadCount = 0;
     fakeCms({ ...createRoutes, ...updateRoutes(() => [500, { message: 'term save failed' }]) });
     const seen = [];
@@ -318,7 +353,7 @@ const checks = {
   },
 
   async 'upload() resolves with the warning instead of rejecting'() {
-    bytearkUploads('bk-1');
+    fakeByteArk();
     fakeCms({ ...createRoutes, ...updateRoutes(() => [500, { message: 'down' }]) });
     const { video, warning } = await newSdk().upload(file(), { images: [COVER] });
     assert.equal(video.id, 'media-1');
@@ -344,6 +379,152 @@ const checks = {
     await assert.rejects(sdk.updateVideo('v1', { tags: 'ข่าว' }), /tags must be an array/);
     assert.throws(() => sdk.addUploadJobs([{ file: file(), tags: 'ข่าว' }]), /tags must be an array/);
     assert.equal(calls.length, 0);
+    await assert.rejects(sdk.uploadAudio(file('ep.mp3', 'audio/mpeg'), { tags: 'ข่าว' }), /tags must be an array/);
+    assert.equal(calls.length, 0);
+  },
+
+  async 'ByteArk: a failed job rejects instead of hanging (1.3.5 never calls onUploadFailed)'() {
+    fakeByteArk((job) => { job.status = 'failed'; });
+    const e = await fastClock(() => uploadToByteArkStream({ formId: 'f' }, file(), { title: 't' }, () => {}).catch((err) => err));
+    assert.match(e.message, /^Video upload to ByteArk failed partway\. Check the connection/);
+    assert.equal(e.source, 'byteark');
+  },
+
+  async 'ByteArk: nothing queued rejects with the 1.0 credentials message, naming the option used'() {
+    fakeByteArk(undefined, { queues: false });
+    await assert.rejects(uploadToByteArkStream({ formId: 'f' }, file(), { title: 't' }, () => {}),
+      { message: 'Video upload to ByteArk failed — check your Upload credentials (byteark.formId / formSecret / projectKey): ByteArk did not create the upload' });
+    await assert.rejects(uploadToByteArkStream({ formId: 'f' }, file(), { title: 't', credentials: 'bytearkAudio' }, () => {}),
+      { message: /^Audio upload to ByteArk failed — check your Upload credentials \(bytearkAudio\.formId/ });
+  },
+
+  async 'ByteArk: an upload with no byte progress for 5 minutes is cancelled and rejects'() {
+    const seen = fakeByteArk((job) => { job.status = 'uploading'; job.progress = { bytesUploaded: 10, bytesTotal: 100 }; });
+    const e = await fastClock(() => uploadToByteArkStream({ formId: 'f' }, file(), { title: 't' }, () => {}).catch((err) => err));
+    assert.match(e.message, /stopped: no upload progress for 5 minutes\. Check the connection/);
+    assert.doesNotMatch(e.message, /credentials/);
+    assert.deepEqual(seen.cancelled, ['bk-1']);
+  },
+
+  async 'ByteArk: a job the queue marks completed settles even without the callback'() {
+    fakeByteArk((job) => { job.status = 'completed'; });
+    assert.equal(await fastClock(() => uploadToByteArkStream({ formId: 'f' }, file(), { title: 't' }, () => {})), 'bk-1');
+  },
+
+  async 'ByteArk: a job with every byte sent is never cancelled while it finishes'() {
+    const seen = fakeByteArk((job, o) => {
+      job.status = 'uploading'; job.progress = { bytesUploaded: 100, bytesTotal: 100 };
+      setTimeout(() => { job.status = 'completed'; o.onUploadCompleted(job); }, 30);
+    });
+    assert.equal(await fastClock(() => uploadToByteArkStream({ formId: 'f' }, file(), { title: 't' }, () => {})), 'bk-1');
+    assert.deepEqual(seen.cancelled, []);
+  },
+
+  async 'uploadAudio: podcast credentials, source copy, create body, enclosure attach'() {
+    const seen = fakeByteArk();
+    const calls = fakeCms(AUDIO_ROUTES);
+    const { audio, warning } = await newSdk().uploadAudio(file('ep1.mp3', 'audio/mpeg'), {
+      title: 'Ep 1', shortDescription: 's', longDescription: '<p>l</p>', programId: 'p1', categoryId: 'cat-1', seoTitle: 'st', publishStatus: 'published',
+    });
+    assert.equal(audio.id, 'aud-1');
+    assert.equal(warning, undefined);
+    assert.equal(seen.options.formId, 'podcast-f');
+
+    const urlReq = calls.find((c) => c.path === '/audios/source-upload-url');
+    assert.deepEqual(urlReq.body, { teamId: TEAM, contentType: 'audio/mpeg' });
+    assert.equal(urlReq.headers['x-upload-token'], TOKEN);
+    const put = calls.find((c) => c.method === 'PUT');
+    assert.equal(put.path, '/audios/x.mp3');
+    assert.deepEqual(put.headers, { 'content-type': 'audio/mpeg' });
+    assert.ok(put.body instanceof File);
+
+    const create = calls.find((c) => c.method === 'POST' && c.path === '/audios');
+    assert.equal(create.body.teamId, TEAM);
+    const [item] = create.body.audios;
+    assert.match(item.id, /^[0-9a-f]{24}$/);
+    assert.deepEqual(
+      { key: item.key, filename: item.filename, sourceType: item.sourceType, useFor: item.useFor, status: item.mediaVideoStatus, terms: item.internalRelatedTerms },
+      { key: 'bk-1', filename: 'ep1.mp3', sourceType: 'stream', useFor: 'main', status: 'processing', terms: [{ key: 'video-category', docId: 'cat-1' }] },
+    );
+    assert.deepEqual(
+      { ...item.metaInfo },
+      { title: 'Ep 1', tagline: 's', description: '<p>l</p>', programId: 'p1', seoTitle: 'st', publishStatus: 'published', publishType: 'published' },
+    );
+    assert.deepEqual(calls.find((c) => c.path === '/audios/aud-1/source').body, { sourceKey: 'audios/0123456789abcdef01234567.mp3' });
+  },
+
+  async 'uploadAudio: an M4A with an unusual browser type is still copied, a WAV is not'() {
+    fakeByteArk();
+    let calls = fakeCms(AUDIO_ROUTES);
+    await newSdk().uploadAudio(file('ep.m4a', 'audio/x-m4a-unknown'));
+    assert.equal(calls.find((c) => c.path === '/audios/source-upload-url').body.contentType, 'audio/mp4');
+    calls = fakeCms(AUDIO_ROUTES);
+    const { warning } = await newSdk().uploadAudio(file('ep.wav', 'audio/wav'));
+    assert.equal(warning, undefined);
+    assert.ok(!calls.some((c) => c.path.includes('source')));
+  },
+
+  async 'uploadAudio: a failed source copy is a warning, not a failed upload'() {
+    fakeByteArk();
+    const calls = fakeCms({ ...AUDIO_ROUTES, 'PUT /audios/x.mp3': () => [403, {}] });
+    const { audio, warning } = await newSdk().uploadAudio(file('ep1.mp3', 'audio/mpeg'));
+    assert.equal(audio.id, 'aud-1');
+    assert.match(warning.message, /RSS feed: storing the source copy failed: HTTP 403/);
+    assert.ok(!calls.some((c) => c.path === '/audios/aud-1/source'));
+  },
+
+  async 'uploadAudio without bytearkAudio fails before anything uploads'() {
+    fakeByteArk();
+    bytearkUploadCount = 0;
+    const calls = fakeCms(AUDIO_ROUTES);
+    const sdk = new CmsTwoSdk({ byteark: { formId: 'f' }, cms: { baseUrl: 'https://cms.test', accessId: 'acc-1', secret: SECRET } });
+    await assert.rejects(sdk.uploadAudio(file('ep1.mp3', 'audio/mpeg')), /bytearkAudio/);
+    assert.equal(bytearkUploadCount, 0);
+    assert.equal(calls.length, 0);
+  },
+
+  async 'audio reads and updates use the audio routes with the token'() {
+    const AUDIO = { ...DRAFT, id: 'aud-1', mediaAudio: { mediaVideoStatus: 'completed' } };
+    const calls = fakeCms({
+      'GET /audios/aud-1': () => [200, AUDIO],
+      'GET /settings/custom-fields': () => [200, SPEC],
+      'PUT /audios/aud-1': (b) => [200, b],
+      'GET /audios/search': () => [200, { data: [AUDIO], hasNextPage: false, hasPrevPage: false }],
+    });
+    const sdk = newSdk();
+    assert.equal((await sdk.getAudioById('aud-1')).id, 'aud-1');
+    await sdk.updateAudio('aud-1', { tags: ['ข่าว'], longDescription: '<p>x</p>' });
+    const put = calls.find((c) => c.method === 'PUT');
+    assert.equal(put.headers['x-upload-token'], TOKEN);
+    assert.deepEqual([put.body.description, put.body.termIds.tagRefs], ['<p>x</p>', [{ value: 'ข่าว', isCreated: false }]]);
+    await sdk.listAudios({ q: 'ep' });
+    assert.deepEqual(Object.fromEntries(calls.at(-1).query), { teamId: TEAM, q: 'ep' });
+    assert.ok(calls.filter((c) => c.path.startsWith('/audios')).every((c) => c.headers['x-upload-token'] === TOKEN));
+  },
+
+  async 'uploadAudio().whenReady polls the audio record'() {
+    fakeByteArk();
+    let reads = 0;
+    fakeCms({ ...AUDIO_ROUTES, 'GET /audios/aud-1': () => [200, { id: 'aud-1', mediaAudio: { mediaVideoStatus: ++reads < 2 ? 'processing' : 'completed' } }] });
+    const ready = await newSdk().uploadAudio(file('ep.wav', 'audio/wav')).whenReady({ intervalMs: 1 });
+    assert.equal(ready.mediaAudio.mediaVideoStatus, 'completed');
+    assert.equal(reads, 2);
+  },
+
+  async 'uploadAudio: a failed ByteArk upload stops the source copy and creates nothing'() {
+    fakeByteArk((job) => { job.status = 'failed'; });
+    const calls = fakeCms(AUDIO_ROUTES);
+    await fastClock(() => assert.rejects(newSdk().uploadAudio(file('ep.mp3', 'audio/mpeg')), { message: /^Audio upload to ByteArk failed partway/ }));
+    assert.equal(calls.find((c) => c.method === 'PUT').signal?.aborted, true);
+    assert.ok(!calls.some((c) => c.path === '/audios'));
+  },
+
+  async 'uploadAudio: the CMS not attaching the source copy is a warning'() {
+    fakeByteArk();
+    fakeCms({ ...AUDIO_ROUTES, 'POST /audios/aud-1/source': () => [200, { attached: false }] });
+    const { audio, warning } = await newSdk().uploadAudio(file('ep.mp3', 'audio/mpeg'));
+    assert.equal(audio.id, 'aud-1');
+    assert.match(warning.message, /will not appear in the podcast RSS feed: the CMS did not attach it/);
   },
 };
 
@@ -352,11 +533,16 @@ for (const [name, fn] of Object.entries(checks)) {
   try {
     // A polling bug shows up as a hang; the time limit turns it into a failure.
     await Promise.race([fn(), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timed out after 5 s')), 5000); })]);
+    assert.equal(liveIntervals.size, 0, 'left ' + liveIntervals.size + ' interval(s) running');
     console.log('ok   ' + name);
   } catch (e) {
     console.log('FAIL ' + name + '\n' + e.stack);
     process.exitCode = 1;
-  } finally { clearTimeout(timer); }
+  } finally {
+    clearTimeout(timer);
+    liveIntervals.forEach(trackedClearInterval);
+    liveIntervals.clear();
+  }
 }
 // A check that timed out may still be polling.
 process.exit();

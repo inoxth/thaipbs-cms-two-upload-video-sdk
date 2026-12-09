@@ -98,6 +98,40 @@ service. Poll `uploadManager.getVideoById(job.video.id)` (or `myVideo.whenReady(
 `video.mediaVideo.mediaVideoStatus` is `completed`. `getVideoById` rejects on an error answer, so a
 polling loop needs a `catch`.
 
+## Audio
+
+Audio goes to a **separate ByteArk project**, the podcast one: pass its form credentials as
+`bytearkAudio`. The CMS only takes processing updates for audio from that project, so audio sent
+anywhere else stays `processing`. Audio needs CMS-Two where upload keys can write audio.
+
+```js
+const uploadManager = new CmsTwoSdk({
+  byteark: { formId, formSecret, projectKey },                       // video
+  bytearkAudio: { formId: podFormId, formSecret: podFormSecret, projectKey: podProjectKey },
+  cms: { baseUrl, accessId, secret },
+});
+
+const episode = uploadManager.uploadAudio(file, { title: 'ตอนที่ 1', programId, tags: ['ข่าว'] });
+const { audio, warning } = await episode;
+const ready = await episode.whenReady();                             // ready.mediaAudio.mediaVideoStatus === 'completed'
+
+await uploadManager.getAudioById(audio.id);
+await uploadManager.listAudios({ q: 'ตอนที่' });                      // same options and answer as listVideos()
+await uploadManager.updateAudio(audio.id, { shortDescription: '…' }); // same fields as updateVideo()
+```
+
+`uploadAudio(file, metadata)` takes the same metadata as a video upload and returns the same kind
+of handle (`.onProgress`, `.onStatus`, `await`, `.whenReady()`). Statuses: `uploading` →
+`creating-audio` → `attaching-source` → `attaching-images` → `done`.
+
+For an **MP3 or M4A** file the SDK also stores a copy of the original, which is what the podcast
+RSS feed links to. Other formats upload and play in the CMS but stay out of the feed. If storing
+that copy fails, the audio is still created and the result carries a `warning`; the same goes for
+images and tags.
+
+The storage upload URL comes from the CMS, and the file is sent to it straight from the browser,
+so your page's origin must also be allowed by the media bucket's CORS rules.
+
 ## Files
 - `sdk.js` — **the file you copy**: the `CmsTwoSdk` class + every Thai PBS Video CMS call. No DOM, no dependencies.
 - `index.html` — the demo page markup (form + preview + log + integration tutorial).

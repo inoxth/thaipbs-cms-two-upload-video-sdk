@@ -32,6 +32,7 @@
         <a href="#listVideoTerms">listVideoTerms()</a>
         <a href="#searchTags">searchTags()</a>
         <a href="#uploadImage">uploadImage()</a>
+        <a href="#uploadAudio">uploadAudio() &amp; audio</a>
         <div class="nav-group">Types</div>
         <a href="#job">Job</a>
         <div class="nav-group">Low-level functions</div>
@@ -150,6 +151,7 @@ player.src = video.mediaVideo.embeddedUrl;</code></pre>
           <thead><tr><th>Option</th><th>Type</th><th>Description</th></tr></thead>
           <tbody>
             <tr><td><code>byteark</code></td><td>object</td><td><code>{ formId, formSecret, projectKey }</code> — upload form credentials.</td></tr>
+            <tr><td><code>bytearkAudio</code></td><td>object?</td><td>The <strong>podcast</strong> ByteArk project's <code>{ formId, formSecret, projectKey }</code>. Only <a href="#uploadAudio"><code>uploadAudio()</code></a> needs it.</td></tr>
             <tr><td><code>cms</code></td><td>object</td><td><code>{ baseUrl, accessId, secret, log? }</code>. <code>accessId</code> + <code>secret</code> are your key (from the Thai PBS team); the SDK signs an appToken with <code>secret</code> locally and exchanges it — the raw secret never crosses the network. No <code>teamId</code> — it's derived from the key. <code>log</code> is an optional <code>(msg) =&gt; void</code>.</td></tr>
             <tr><td><code>onUploadProgress</code></td><td>function</td><td><code>(job, progress)</code> — a job's upload progressed. <code>progress = { percent }</code>.</td></tr>
             <tr><td><code>onUploadCompleted</code></td><td>function</td><td><code>(job)</code> — a job's Thai PBS Video CMS records now exist (<code>job.media</code>, <code>job.video</code>).</td></tr>
@@ -478,6 +480,37 @@ await uploadManager.updateVideo(videoId, { shortDescription: 'สรุป', lon
 await uploadManager.updateVideo(videoId, { tags: [data[0], 'new label'] });</code></pre>
       </section>
 
+      <!-- uploadAudio -->
+      <section id="uploadAudio" class="ref">
+        <h3><code>uploadAudio(file, metadata?)</code> <span class="badge">returns handle</span></h3>
+        <p>Upload an audio file and create its audio record. It takes the same metadata as a video and
+           returns the same handle as <a href="#upload"><code>upload()</code></a>: <code>await</code> it for
+           <code>{ audio, warning? }</code>, or call <code>.whenReady()</code> to wait until
+           <code>audio.mediaAudio.mediaVideoStatus</code> is <code>'completed'</code>. Statuses:
+           <code>'uploading' → 'creating-audio' → 'attaching-source' → 'attaching-images' → 'done'</code>.</p>
+        <p>The file goes to the podcast ByteArk project (<code>bytearkAudio</code>); the CMS only takes
+           processing updates for audio from that project. For an MP3 or M4A file the SDK also stores a copy
+           of the original, which the podcast RSS feed links to. Other formats upload and play but stay out of
+           the feed. A failed copy, like failed images or tags, leaves the audio created and sets
+           <code>warning</code>.</p>
+        <p class="hint">The copy is sent from the browser straight to the storage URL the CMS hands out, so
+           your page's origin must also be allowed by the media bucket's CORS rules.</p>
+        <table class="params">
+          <thead><tr><th>Method</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td><code>getAudioById(audioId)</code></td><td><code>GET /api/v1/audios/:id</code> with the token. Same rules as <a href="#getVideoById"><code>getVideoById()</code></a>.</td></tr>
+            <tr><td><code>listAudios(options?)</code></td><td><code>GET /api/v1/audios/search</code>. Same options and answer as <a href="#listVideos"><code>listVideos()</code></a>.</td></tr>
+            <tr><td><code>updateAudio(audioId, patch)</code></td><td><code>PUT /api/v1/audios/:id</code>. Same patch as <a href="#updateVideo"><code>updateVideo()</code></a>.</td></tr>
+          </tbody>
+        </table>
+<pre class="code" data-lang="javascript"><code>const uploadManager = new CmsTwoSdk({ byteark, bytearkAudio: { formId, formSecret, projectKey }, cms });
+
+const episode = uploadManager.uploadAudio(file, { title: 'ตอนที่ 1', programId, tags: ['ข่าว'] });
+episode.onProgress((pct) =&gt; console.log(pct + '%'));
+const { audio, warning } = await episode;    // warning: e.g. the RSS copy was not stored
+const ready = await episode.whenReady();</code></pre>
+      </section>
+
       <!-- Job type -->
       <section id="job" class="ref">
         <h3>The <code>Job</code> object</h3>
@@ -506,7 +539,7 @@ await uploadManager.updateVideo(videoId, { tags: [data[0], 'new label'] });</cod
           <tbody>
             <tr><td><code>uploadVideo(options)</code></td><td>One-shot: upload + create media + create video. Returns <code>{ media, video, warning? }</code>. Same options as the constructor plus <code>file</code>, <code>onProgress</code>, <code>onStatus</code> and the video metadata fields.</td></tr>
             <tr><td><code>makeCmsContext({ baseUrl, accessId, secret, log? })</code></td><td>Build the <code>cms</code> context (base URL + credentials + a token cache) the calls below need. The context signs/exchanges tokens on demand and caches the accessToken + teamId.</td></tr>
-            <tr><td><code>uploadToByteArkStream(config, file, { title }, onProgress)</code></td><td>Upload the file only; resolves with the raw ByteArk key. You only need this if you're wiring the steps yourself — <code>createMediaVideo</code> consumes it internally.</td></tr>
+            <tr><td><code>uploadToByteArkStream(config, file, { title, credentials? }, onProgress)</code></td><td>Upload the file only; resolves with the raw ByteArk key. Rejects if ByteArk refuses the upload, marks it failed, or no bytes move for 5 minutes. <code>credentials</code> (<code>'byteark'</code> or <code>'bytearkAudio'</code>) only names the option in the error. You only need this if you're wiring the steps yourself — <code>createMediaVideo</code> consumes it internally.</td></tr>
             <tr><td><code>createMediaVideo(cms, { videoKey, file })</code></td><td>Register the media-video (<code>POST /media/files</code>, sends the token in the <code>x-upload-token</code> header). teamId is filled from the key. Returns the media.</td></tr>
             <tr><td><code>createVideo(cms, { media, title, shortDescription, longDescription, programId, categoryId, firstAiredAt, publishStatus, publishedAt, … })</code></td><td>Create the video record (<code>POST /videos</code>, <code>x-upload-token</code> header), linked to the media. Returns the video. <code>categoryId</code> rides along as <code>internalRelatedTerms</code> — no extra request. Images and tags cannot: set them with <code>updateVideo</code>.</td></tr>
             <tr><td><code>uploadImage(cms, file, { parentFolderId?, useFor? })</code></td><td>Upload an image to the media library (multipart <code>POST /media/files</code>, <code>x-upload-token</code>). Returns the media record for <code>images</code>.</td></tr>
@@ -514,6 +547,7 @@ await uploadManager.updateVideo(videoId, { tags: [data[0], 'new label'] });</cod
             <tr><td><code>updateVideo(cms, videoId, patch)</code></td><td>Update a video (<code>PUT /videos/:videoId</code>, <code>x-upload-token</code>). Fetches + re-sends the full record with your overrides; unspecified fields preserved. Returns the updated video.</td></tr>
             <tr><td><code>listVideos(cms, options?)</code></td><td>Search/list videos scoped to the key's team(s) (<code>GET /videos/search</code>, Atlas Search, sends the <code>x-upload-token</code>). Cursor-paginated — returns <code>{ data, nextToken, prevToken, hasNextPage, hasPrevPage }</code>. <code>options</code> = query string (limit, nextToken, prevToken, q, sortBy, …).</td></tr>
             <tr><td><code>listPrograms(cms)</code></td><td>List the key's team's programs (team derived from the key).</td></tr>
+            <tr><td><code>uploadAudio(options)</code> / <code>createAudio(cms, { key, file, … })</code> / <code>getAudioById</code> / <code>listAudios</code> / <code>updateAudio</code></td><td>The audio counterparts of <code>uploadVideo</code> / <code>createVideo</code> / <code>getVideoById</code> / <code>listVideos</code> / <code>updateVideo</code>. <code>uploadAudio</code> takes <code>byteark</code> = the podcast project's credentials and returns <code>{ audio, warning? }</code>.</td></tr>
             <tr><td><code>searchTags(cms, q, { limit?, nextToken?, prevToken? })</code></td><td>Search tags by label (<code>GET /terms/search</code>, <code>x-upload-token</code>). Returns <code>{ data: [{ id, slugCode, label }], nextToken, prevToken, hasNextPage, hasPrevPage }</code>.</td></tr>
             <tr><td><code>listVideoTerms(cms, fieldName, { limit? })</code></td><td>List one term field's selectable terms (<code>GET /terms?taxonomyIds=…</code>, public). Returns <code>[{ id, slugCode, label }]</code> — <code>id</code> is the termId a video's <code>termIds</code> takes.</td></tr>
           </tbody>
@@ -725,6 +759,21 @@ const fresh = await getVideoById(cms, video.id);</code></pre>
         <p class="hint" data-i18n="terms.desc">The termIds of the <code>video-category</code> field. Public endpoint — only the CMS base URL above is used, no credentials.</p>
         <button type="button" id="loadCategories" class="btn-ghost" data-i18n="btn.loadCategories">List categories</button>
         <div id="termResult" class="video-list"></div>
+      </section>
+
+      <!-- ── Audio upload demo — uploadAudio(file, metadata) ── -->
+      <section class="card" style="margin-top:24px">
+        <h3><span data-i18n="audio.title">Upload audio</span></h3>
+        <p class="hint" data-i18n="audio.desc">Uploads to the podcast ByteArk project with its own form credentials, creates the audio record, and stores an MP3/M4A copy for the podcast RSS feed. Uses the CMS key and the Video details above.</p>
+        <div class="row">
+          <div><label>Podcast Form ID</label><input id="audioFormId" placeholder="form id" /></div>
+          <div><label>Podcast Form Secret</label><input id="audioFormSecret" placeholder="form secret" /></div>
+          <div><label>Podcast Project Key</label><input id="audioProjectKey" placeholder="project key" /></div>
+        </div>
+        <label data-i18n="label.audioFile">Audio file</label><input id="audioFile" type="file" accept="audio/*,.mp3,.m4a" />
+        <button type="button" id="uploadAudioBtn" class="btn-primary" style="margin-top:12px" data-i18n="btn.uploadAudio">Upload audio</button>
+        <progress id="audioBar" value="0" max="100" hidden></progress>
+        <div><span id="audioStatus" class="status"></span></div>
       </section>
 
       <!-- ── Tag search demo — searchTags(q) ── -->

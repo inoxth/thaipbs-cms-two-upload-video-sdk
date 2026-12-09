@@ -4,7 +4,7 @@
 import { VideoUploadManager } from 'https://cdn.jsdelivr.net/npm/@byteark/video-upload-sdk@1.3.5/+esm';
 
 // Matches the GitHub release tag; CHANGELOG.md lists what each version changed.
-export const SDK_VERSION = '1.1.0';
+export const SDK_VERSION = '1.2.0';
 
 /*
   Usage — construct once, queue files, then start():
@@ -44,6 +44,13 @@ export const SDK_VERSION = '1.1.0';
     const { video } = await myVideo;             // Thai PBS Video CMS video record created
     const ready = await myVideo.whenReady();     // playable (ready.mediaVideo.embeddedUrl)
 
+  Audio — same handle, uploaded with the podcast project's ByteArk form credentials:
+
+    const sdk = new CmsTwoSdk({ byteark, bytearkAudio: { formId, formSecret, projectKey }, cms });
+    const episode = sdk.uploadAudio(file, { title: 'Episode 1', programId });
+    const { audio, warning } = await episode;
+    const ready = await episode.whenReady();     // ready.mediaAudio.mediaVideoStatus === 'completed'
+
   `file` is a File object (from an <input type="file"> or drag-and-drop) — browsers can't
   read filesystem paths.
 
@@ -63,6 +70,7 @@ export const SDK_VERSION = '1.1.0';
 export class CmsTwoSdk {
   constructor({
     byteark,                     // { formId, formSecret, projectKey }
+    bytearkAudio,                // the podcast ByteArk project's { formId, formSecret, projectKey }; uploadAudio needs it
     cms,                         // { baseUrl, accessId, secret, log? }
     // Callback functions (all optional)
     onUploadProgress,            // (job, progress) — progress: { percent }
@@ -73,6 +81,7 @@ export class CmsTwoSdk {
     onStatus,                    // (job, phase) — 'uploading' | 'creating-media' | 'creating-video' | 'attaching-images'
   }) {
     this.byteark = byteark;
+    this.bytearkAudio = bytearkAudio;
     // One context per SDK instance, so the exchanged accessToken + teamId are cached across calls.
     this.cms = makeCmsContext(cms);
     this.callbacks = { onUploadProgress, onUploadCompleted, onUploadFailed, onUploadWarning, onVideosCreated, onStatus };
@@ -136,8 +145,8 @@ export class CmsTwoSdk {
           // Everything on the job that isn't upload bookkeeping is video metadata.
           const { file, name, status, progress, media, video, description, images, tags, ...meta } = job;
           job.video = await createVideo(cms, { ...meta, media: job.media, tagline: description });
-          const details = await attachDetails(cms, job.video, { images, tags }, (phase) => cb.onStatus?.(job, phase));
-          job.video = details.video;
+          const details = await attachDetails(job.video, { images, tags }, (phase) => cb.onStatus?.(job, phase), (id, patch) => updateVideo(cms, id, patch));
+          job.video = details.record;
 
           job.status = 'completed';
           createdVideoIds.push(job.video.id);
@@ -158,51 +167,33 @@ export class CmsTwoSdk {
   // Starts the upload and returns a job handle: attach .onProgress/.onStatus, await it for the
   // created records ({ media, video, warning? }), or await .whenReady() for the playable video.
   upload(file, meta = {}) {
-    const listeners = { progress: [], status: [] };
+    return jobHandle(
+      (onProgress, onStatus) => uploadVideo({ ...meta, file, title: meta.title || file.name, byteark: this.byteark, cms: this.cms, onProgress, onStatus }),
+      { label: 'Video', idOf: ({ video }) => video.id, read: (id) => getVideoById(this.cms, id), statusOf: (v) => v.mediaVideo?.mediaVideoStatus },
+    );
+  }
 
-    // Start on a microtask so listeners attached right after this call still see every event.
-    const done = Promise.resolve().then(() => uploadVideo({
-      ...meta,
-      file,
-      title: meta.title || file.name,
-      byteark: this.byteark,
-      cms: this.cms,
-      onProgress: (pct) => listeners.progress.forEach((fn) => fn(pct)),
-      onStatus: (phase) => listeners.status.forEach((fn) => fn(phase)),
-    }));
+  // Upload an audio file and create its audio record; the same handle as upload(). Await it for
+  // { audio, warning? }, or .whenReady() for the processed audio. Takes the same metadata as a video.
+  uploadAudio(file, meta = {}) {
+    return jobHandle(
+      (onProgress, onStatus) => uploadAudio({ ...meta, file, byteark: this.bytearkAudio, cms: this.cms, onProgress, onStatus }),
+      { label: 'Audio', idOf: ({ audio }) => audio.id, read: (id) => getAudioById(this.cms, id), statusOf: (a) => a.mediaAudio?.mediaVideoStatus },
+    );
+  }
 
-    const cms = this.cms;
-    return {
-      onProgress(fn) { listeners.progress.push(fn); return this; },
-      onStatus(fn) { listeners.status.push(fn); return this; },
-      // awaitable: `await myVideo` → { media, video, warning? }
-      then: (...a) => done.then(...a),
-      catch: (...a) => done.catch(...a),
-      finally: (...a) => done.finally(...a),
-      // poll Thai PBS Video CMS until processed; resolves with the video (mediaVideo.embeddedUrl).
-      // Rejects on a failed read, a failed transcode, or after timeoutMs, so it never polls forever.
-      async whenReady({ intervalMs = 5000, timeoutMs = 2 * 60 * 60 * 1000 } = {}) {
-        const { video } = await done;
-        const deadline = Date.now() + timeoutMs;
-        let status, misses = 0;
-        while (true) {
-          try {
-            const v = await getVideoById(cms, video.id);
-            misses = 0;
-            status = v.mediaVideo?.mediaVideoStatus;
-            if (status === 'completed') return v;
-          } catch (e) {
-            // A 4xx will not fix itself; a 5xx or a dropped connection during a long transcode may.
-            if (e.status < 500 || ++misses >= 3) throw e;
-          }
-          if (status === 'failed') throw sdkError('cms', 'Video ' + video.id + ' failed to process.');
-          if (Date.now() >= deadline) {
-            throw sdkError('cms', 'Video ' + video.id + ' is still ' + status + ' after ' + Math.round(timeoutMs / 60000) + ' min; call whenReady() again to keep waiting.');
-          }
-          await new Promise((r) => setTimeout(r, intervalMs));
-        }
-      },
-    };
+  getAudioById(audioId) {
+    return getAudioById(this.cms, audioId);
+  }
+
+  // Same options and answer as listVideos().
+  listAudios(options = {}) {
+    return listAudios(this.cms, options);
+  }
+
+  // Same patch as updateVideo().
+  updateAudio(audioId, patch = {}) {
+    return updateAudio(this.cms, audioId, patch);
   }
 
   // Look up a video by its id. mediaVideo.mediaVideoStatus tells you if it's playable yet.
@@ -279,22 +270,103 @@ export async function uploadVideo({
   const created = await createVideo(cms, { ...meta, media, title, tagline: description });
 
   // 4) images and tag labels can't ride along on a create, so they follow in an update
-  const { video, warning } = await attachDetails(cms, created, { images, tags }, onStatus);
+  const { record: video, warning } = await attachDetails(created, { images, tags }, onStatus, (id, patch) => updateVideo(cms, id, patch));
 
   onStatus('done');
   return { media, video, ...(warning ? { warning } : {}) };
 }
 
-// The video already exists when this runs, so a failure comes back as a warning instead of failing
-// the upload: retrying is updateVideo(video.id, { images, tags }), never a second file upload.
-async function attachDetails(cms, video, { images, tags }, onStatus) {
-  if (!images?.length && !tags?.length) return { video };
+// The record already exists when this runs, so a failure comes back as a warning instead of failing
+// the upload: retrying is an update with the same { images, tags }, never a second file upload.
+async function attachDetails(record, { images, tags }, onStatus, update) {
+  if (!images?.length && !tags?.length) return { record };
   onStatus('attaching-images');
   try {
-    return { video: await updateVideo(cms, video.id, { images, tags }) };
+    return { record: await update(record.id, { images, tags }) };
   } catch (warning) {
-    return { video, warning };
+    return { record, warning };
   }
+}
+
+// The audio counterpart of uploadVideo, following the CMS's own audio upload. `byteark` must be
+// the podcast project's form: the CMS takes processing updates for audio from that project only,
+// so audio uploaded anywhere else stays 'processing'. Statuses: 'uploading' → 'creating-audio' →
+// 'attaching-source' → 'attaching-images' → 'done'. Resolves with { audio, warning? }.
+export async function uploadAudio({
+  file, title, description, images, tags,
+  byteark,
+  cms: cmsOptions,
+  onProgress = () => {},
+  onStatus = () => {},
+  ...meta
+}) {
+  const cms = cmsOptions && cmsOptions.__cmsContext ? cmsOptions : makeCmsContext(cmsOptions);
+  if (!byteark?.formId) throw sdkError('byteark', 'uploadAudio needs bytearkAudio: the podcast ByteArk project\'s formId / formSecret / projectKey.');
+  assertPublishable(meta);
+  assertTags(tags);
+  await getAuth(cms);
+
+  // Runs beside the ByteArk upload. Settled into a value so a failure never goes unhandled.
+  const stopCopy = new AbortController();
+  const source = copyAudioSource(cms, file, stopCopy.signal).then((sourceKey) => ({ sourceKey }), (error) => ({ error }));
+
+  onStatus('uploading');
+  // Without the ByteArk upload there is no audio to attach the copy to, so stop sending it.
+  const key = await uploadToByteArkStream(byteark, file, { title: title || file.name, credentials: 'bytearkAudio' }, onProgress)
+    .catch((e) => { stopCopy.abort(); throw e; });
+
+  onStatus('creating-audio');
+  const created = await createAudio(cms, { ...meta, key, file, title, tagline: description });
+
+  onStatus('attaching-source');
+  const sourceWarning = await attachAudioSource(cms, created.id, await source);
+
+  const { record: audio, warning: detailsWarning } = await attachDetails(created, { images, tags }, onStatus, (id, patch) => updateAudio(cms, id, patch));
+
+  onStatus('done');
+  const warnings = [sourceWarning, detailsWarning].filter(Boolean);
+  if (!warnings.length) return { audio };
+  return { audio, warning: warnings.length === 1 ? warnings[0] : new AggregateError(warnings, warnings.map((w) => w.message).join(' / ')) };
+}
+
+// The awaitable handle upload() and uploadAudio() return. `run(onProgress, onStatus)` does the work;
+// whenReady() polls `read(idOf(result))` until `statusOf(record)` is 'completed'.
+function jobHandle(run, { label, idOf, read, statusOf }) {
+  const listeners = { progress: [], status: [] };
+  // Start on a microtask so listeners attached right after this call still see every event.
+  const done = Promise.resolve().then(() => run(
+    (pct) => listeners.progress.forEach((fn) => fn(pct)),
+    (phase) => listeners.status.forEach((fn) => fn(phase)),
+  ));
+  return {
+    onProgress(fn) { listeners.progress.push(fn); return this; },
+    onStatus(fn) { listeners.status.push(fn); return this; },
+    then: (...a) => done.then(...a),
+    catch: (...a) => done.catch(...a),
+    finally: (...a) => done.finally(...a),
+    // Rejects on a failed read, a failed transcode, or after timeoutMs, so it never polls forever.
+    async whenReady({ intervalMs = 5000, timeoutMs = 2 * 60 * 60 * 1000 } = {}) {
+      const id = idOf(await done);
+      const deadline = Date.now() + timeoutMs;
+      let status, misses = 0;
+      while (true) {
+        try {
+          const record = await read(id);
+          misses = 0;
+          status = statusOf(record);
+          if (status === 'completed') return record;
+        } catch (e) {
+          // A 4xx will not fix itself; a 5xx or a dropped connection during a long transcode may.
+          if (e.status < 500 || ++misses >= 3) throw e;
+        }
+        if (status === 'failed') throw sdkError('cms', label + ' ' + id + ' failed to process.');
+        if (Date.now() >= deadline) {
+          throw sdkError('cms', label + ' ' + id + ' is still ' + status + ' after ' + Math.round(timeoutMs / 60000) + ' min; call whenReady() again to keep waiting.');
+        }
+        await new Promise((r) => setTimeout(r, intervalMs));
+      }
+    },
+  };
 }
 
 // ════════════════════════════════════════════════════════════════════════════════════
@@ -374,9 +446,24 @@ async function getAuth(cms, force = false) {
 // The media service endpoint is fixed — callers never need to set it.
 const BYTEARK_STREAM_ENDPOINT = 'https://stream.byteark.com';
 
-// Upload the file, resolve with its videoKey. `config` = { formId, formSecret, projectKey }.
-export function uploadToByteArkStream(config, file, { title }, onProgress) {
+// ByteArk's uploader 1.3.5 never calls onUploadFailed (its failure handler returns early when one
+// is set), and when it cannot create the ByteArk object it resolves addUploadJobs with nothing
+// queued. So failures are read from its job queue instead: a job marked failed, or one whose bytes
+// have not moved for STALLED_UPLOAD_MS.
+const WATCH_INTERVAL_MS = 2000;
+// Longer than the tus client's own retry schedule (~160 s), so only a connection that hangs
+// without erroring counts as stalled.
+const STALLED_UPLOAD_MS = 5 * 60_000;
+
+// Upload the file, resolve with its videoKey. `config` = { formId, formSecret, projectKey };
+// `credentials` is the option they came from, named in the error when ByteArk refuses them.
+export function uploadToByteArkStream(config, file, { title, credentials = 'byteark' }, onProgress) {
+  const what = (credentials === 'bytearkAudio' ? 'Audio' : 'Video') + ' upload to ByteArk ';
+  // A transfer that fails or stalls after ByteArk accepted the upload is the connection, not the credentials.
+  const stopped = (why) => sdkError('byteark', what + why + '. Check the connection and try again.');
   return new Promise((resolve, reject) => {
+    let watch;
+    const finish = (settle, value) => { clearInterval(watch); settle(value); };
     const manager = new VideoUploadManager({
       serviceName: 'byteark.stream',
       serviceEndpoint: BYTEARK_STREAM_ENDPOINT,
@@ -384,26 +471,44 @@ export function uploadToByteArkStream(config, file, { title }, onProgress) {
       formSecret: config.formSecret,
       projectKey: config.projectKey,
       onUploadProgress: (_job, p) => onProgress(p?.percent ?? 0),
-      onUploadCompleted: (job) => resolve(job.uploadId),   // uploadId is the ByteArk video key
-      onUploadFailed: (_job, err) => reject(bytearkError(err)),
+      onUploadCompleted: (job) => finish(resolve, job.uploadId),   // uploadId is the ByteArk video key
+      onUploadFailed: (_job, err) => finish(reject, bytearkError(what, credentials, err)),
     });
+
+    let last = { bytes: -1, at: Date.now() };
+    const check = () => {
+      const [job] = manager.getJobQueue();
+      if (job.status === 'failed') return finish(reject, stopped('failed partway'));
+      // The queue can say completed before the callback runs; either one settles the upload.
+      if (job.status === 'completed') return finish(resolve, job.uploadId);
+      const { bytesUploaded = 0, bytesTotal = 0 } = job.progress ?? {};
+      if (bytesUploaded !== last.bytes) { last = { bytes: bytesUploaded, at: Date.now() }; return; }
+      // Every byte is sent: cancelling now would delete an upload ByteArk may already have.
+      if (bytesTotal > 0 && bytesUploaded >= bytesTotal) return;
+      if (Date.now() - last.at < STALLED_UPLOAD_MS) return;
+      Promise.resolve().then(() => manager.cancelUploadById(job.uploadId)).catch(() => {});
+      finish(reject, stopped('stopped: no upload progress for ' + STALLED_UPLOAD_MS / 60_000 + ' minutes'));
+    };
 
     // await addUploadJobs (it creates the video object) before start().
     // videoMetadata only takes { tags, title } — ByteArk rejects other fields.
     manager
       .addUploadJobs([{ file, videoMetadata: { title, tags: [{ name: file.name }] } }])
-      .then(() => manager.start())
-      .catch((err) => reject(bytearkError(err)));
+      .then(() => {
+        if (!manager.getJobQueue().length) throw new Error('ByteArk did not create the upload');
+        watch = setInterval(check, WATCH_INTERVAL_MS);
+        return manager.start();
+      })
+      .catch((err) => finish(reject, bytearkError(what, credentials, err)));
   });
 }
 
-// A failure in the ByteArk step is an Upload-credentials problem (formId / formSecret / projectKey)
-// or an upload/network issue — never the CMS-Two key.
-function bytearkError(err) {
+// ByteArk refusing the upload points at the Upload credentials, never the CMS-Two key.
+function bytearkError(what, credentials, err) {
   const detail = err?.message || (typeof err === 'string' ? err : JSON.stringify(err));
   return sdkError(
     'byteark',
-    'Video upload to ByteArk failed — check your Upload credentials (byteark.formId / formSecret / projectKey): ' + detail,
+    what + 'failed — check your Upload credentials (' + credentials + '.formId / formSecret / projectKey): ' + detail,
     err,
   );
 }
@@ -499,7 +604,7 @@ export async function createMediaVideo(cms, { videoKey, file }) {
 // (it ignores metaInfo.termIds), so it goes in with the same request. The create body can't carry
 // images (it always stores images: []) or tag labels (internalRelatedTerms takes termIds only), so
 // callers attach those with updateVideo.
-export async function createVideo(cms, { media, title, tagline, shortDescription, longDescription, programId, categoryId, publishStatus, publishedAt, ...meta }) {
+export async function createVideo(cms, { media, categoryId, ...meta }) {
   const json = await authedWrite(cms, 'POST', '/videos', (teamId) => ({
     teamId,
     videos: [{
@@ -522,18 +627,92 @@ export async function createVideo(cms, { media, title, tagline, shortDescription
       mp4MediaAvailabledAt: media.mp4MediaAvailabledAt ?? null,
       createdAt: media.createdAt,
       updatedAt: media.updatedAt,
-      metaInfo: {
-        ...meta,                                 // firstAiredAt, seoTitle, … — the CMS reads them here
-        title,
-        tagline: shortDescription ?? tagline,
-        ...(longDescription !== undefined ? { description: longDescription } : {}),
-        programId: programId || null,
-        ...publishFields(publishStatus, publishedAt),
-      },
+      metaInfo: toMetaInfo(meta),
       ...(categoryId ? { internalRelatedTerms: [{ key: CATEGORY_FIELD, docId: categoryId }] } : {}),
     }],
   }));
   return json.videos[0];
+}
+
+// The create body's metaInfo, shared by video and audio. Anything not named here (firstAiredAt,
+// seoTitle, …) passes through; the CMS reads it from metaInfo.
+const toMetaInfo = ({ shortDescription, longDescription, tagline, programId, publishStatus, publishedAt, ...meta }) => ({
+  ...meta,
+  tagline: shortDescription ?? tagline,
+  ...(longDescription !== undefined ? { description: longDescription } : {}),
+  programId: programId || null,
+  ...publishFields(publishStatus, publishedAt),
+});
+
+// Create the Audio record. Audio has no separate media-library record, so the embedded media id
+// is minted here; ByteArk's processing updates find the audio by `key`. Title defaults on the CMS
+// side to the file name without its extension. Same metaInfo and categoryId handling as createVideo.
+export async function createAudio(cms, { key, file, categoryId, ...meta }) {
+  const now = new Date().toISOString();
+  const json = await authedWrite(cms, 'POST', '/audios', (teamId) => ({
+    teamId,
+    audios: [{
+      id: objectIdHex(),
+      teamId,
+      filename: file.name,
+      originalFilename: file.name,
+      parentFolderId: null,
+      key,
+      sourceType: 'stream',
+      externalId: null,
+      durationSeconds: 0,                        // ByteArk's processing update fills in the real one
+      mediaVideoStatus: 'processing',
+      mediaVideoAvailabledAt: null,
+      coverImageUrl: null,
+      mp4MediaStatus: 'unknown',
+      mp4MediaAvailabledAt: null,
+      useFor: 'main',
+      createdAt: now,
+      updatedAt: now,
+      metaInfo: toMetaInfo(meta),
+      ...(categoryId ? { internalRelatedTerms: [{ key: CATEGORY_FIELD, docId: categoryId }] } : {}),
+    }],
+  }));
+  return json.audios[0];
+}
+
+// The CMS reads embedded media ids as Mongo ObjectIds: 4 bytes of seconds, then 8 random bytes.
+const objectIdHex = () => Math.floor(Date.now() / 1000).toString(16).padStart(8, '0')
+  + Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
+
+// A podcast RSS enclosure can carry MP3 or M4A only. Other formats still upload and play in the
+// CMS, but stay out of the feed. The extension decides when the browser's type is missing or
+// unusual (some report MP3 as audio/mp3).
+const ENCLOSURE_TYPES = ['audio/mpeg', 'audio/mp4', 'audio/x-m4a'];
+const ENCLOSURE_TYPE_BY_EXTENSION = { '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4' };
+const enclosureType = (file) => (ENCLOSURE_TYPES.includes(file.type)
+  ? file.type
+  : ENCLOSURE_TYPE_BY_EXTENSION[file.name.slice(file.name.lastIndexOf('.')).toLowerCase()] ?? null);
+
+// Store a copy of the file for the RSS enclosure: ask the CMS for an upload URL, then PUT the file
+// there. Resolves with the sourceKey, or null for a format the feed cannot carry.
+async function copyAudioSource(cms, file, signal) {
+  const contentType = enclosureType(file);
+  if (!contentType) return null;
+  const { sourceKey, uploadUrl } = await authedWrite(cms, 'POST', '/audios/source-upload-url', (teamId) => ({ teamId, contentType }));
+  // Plain fetch with only the content type: the URL is presigned, and other headers break its signature.
+  const res = await fetch(uploadUrl, { method: 'PUT', body: file, headers: { 'content-type': contentType }, signal });
+  if (!res.ok) throw sdkError('cms', 'storing the source copy failed: HTTP ' + res.status);
+  return sourceKey;
+}
+
+// Point the audio's RSS enclosure at the stored copy. Returns a warning (an Error) or null: the
+// audio exists and plays either way, it only stays out of the feed.
+async function attachAudioSource(cms, audioId, { sourceKey, error }) {
+  if (!error && !sourceKey) return null;
+  try {
+    if (error) throw error;
+    const { attached } = await authedWrite(cms, 'POST', '/audios/' + audioId + '/source', () => ({ sourceKey }));
+    if (!attached) throw new Error('the CMS did not attach it');
+    return null;
+  } catch (e) {
+    return sdkError('cms', 'Audio ' + audioId + ' was created, but its source copy was not stored, so it will not appear in the podcast RSS feed: ' + e.message, e);
+  }
 }
 
 // Where the CMS shows a video image: the 16:9 cover, the clean 16:9 cover, and the social-share
@@ -562,26 +741,41 @@ export function getVideoById(cms, videoId) {
   return authedGet(cms, '/videos/' + videoId);
 }
 
+// Same as getVideoById; the processing status is under audio.mediaAudio.mediaVideoStatus.
+export function getAudioById(cms, audioId) {
+  return authedGet(cms, '/audios/' + audioId);
+}
+
 // Update an existing video. The CMS update is a full PUT, so we fetch the current video, override
 // the fields you pass and send the whole record back — everything else is preserved. The patch
 // takes anything the CMS video body holds (title, programId, firstAiredAt, seoTitle, …) plus the
 // ones the SDK translates: shortDescription/longDescription, categoryId (a video-category termId),
 // tags (labels or searchTags() results), publishStatus/publishedAt, and images (records from
 // uploadImage). Pass '' to clear a field.
-export async function updateVideo(cms, videoId, { categoryId, tags, shortDescription, longDescription, publishStatus, publishedAt, images, ...patch } = {}) {
+export function updateVideo(cms, videoId, patch) {
+  return updateRecord(cms, '/videos/' + videoId, patch);
+}
+
+// Audio takes the same patch: the CMS stores the same fields under the same names and reuses the
+// video field spec for its terms.
+export function updateAudio(cms, audioId, patch) {
+  return updateRecord(cms, '/audios/' + audioId, patch);
+}
+
+async function updateRecord(cms, path, { categoryId, tags, shortDescription, longDescription, publishStatus, publishedAt, images, ...patch } = {}) {
   assertPublishable({ publishStatus, publishedAt });   // before the round-trips, not during them
   assertTags(tags);
   // The two GETs are independent. The spec bridges term names: the update body keys terms
   // by reqBodyFieldName (e.g. "tagIds") but the GET returns them under resBodyFieldName ("tags"),
   // so without it the PUT would clear the terms.
-  const [current, termFields] = await Promise.all([getVideoById(cms, videoId), getVideoTermFields(cms)]);
+  const [current, termFields] = await Promise.all([authedGet(cms, path), getVideoTermFields(cms)]);
   const termIds = termsToTermIds(current.terms, termFields);
   if (categoryId) termIds[CATEGORY_FIELD] = { value: categoryId, isCreated: true };
   else if (categoryId !== undefined) delete termIds[CATEGORY_FIELD];
   if (tags !== undefined) termIds[tagField(termFields).reqBodyFieldName] = tags.map(toTagInput).filter((t) => t.value);
   if (shortDescription !== undefined) patch.tagline = shortDescription;
   if (longDescription !== undefined) patch.description = longDescription;
-  return authedWrite(cms, 'PUT', '/videos/' + videoId, () => ({
+  return authedWrite(cms, 'PUT', path, () => ({
     ...current,
     // '' clears a field (the CMS stores null); everything else goes through as given.
     ...Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v === '' ? null : v])),
@@ -724,12 +918,21 @@ export async function listPrograms(cms) {
 // `prevToken` from a previous response to move a page. `options` also takes q, sortBy, limit, and any
 // video filter (programId, publishStatus, mediaStatus, type, …); empty values are dropped.
 // Returns { data, nextToken, prevToken, hasNextPage, hasPrevPage }.
-export async function listVideos(cms, options = {}) {
+export function listVideos(cms, options = {}) {
+  return searchRecords(cms, '/videos/search', options);
+}
+
+// The audio counterpart of listVideos (GET /audios/search), with the same options and answer.
+export function listAudios(cms, options = {}) {
+  return searchRecords(cms, '/audios/search', options);
+}
+
+async function searchRecords(cms, path, options) {
   const { teamId } = await getAuth(cms);
   const qs = new URLSearchParams();
   qs.set('teamId', teamId);            // scope to the key's team (from the token exchange)
   for (const [k, v] of Object.entries(options)) {
     if (v !== undefined && v !== null && v !== '') qs.set(k, v);   // caller can override teamId
   }
-  return authedGet(cms, '/videos/search?' + qs.toString());
+  return authedGet(cms, path + '?' + qs.toString());
 }

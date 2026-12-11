@@ -1,6 +1,6 @@
 // app.js — the demo UI. Integration-wise it does exactly what your app would do:
 // construct a CmsTwoSdk, addUploadJobs(), start(), and check getVideoById() until ready.
-import { CmsTwoSdk } from './sdk.js';
+import { CmsTwoSdk, IMAGE_USE_FOR } from './sdk.js';
 import { t, initI18n } from './i18n.js';
 
 // ── tiny DOM helpers ──────────────────────────────────────────────────────────────
@@ -14,6 +14,8 @@ const fillSelect = (id, items, keep = 0) => {
 };
 // <input type="datetime-local"> gives local "2026-09-21T10:30"; the CMS wants a full ISO stamp.
 const isoFrom = (id) => ($(id).value ? new Date($(id).value).toISOString() : '');
+const tagsFrom = (id) => $(id).value.split(',').map((s) => s.trim()).filter(Boolean);
+const SEO_FIELDS = ['seoTitle', 'seoDescription', 'ogTitle', 'ogDescription'];
 const setStatus = (text, kind = 'info') => {   // kind: 'info' | 'ok' | 'err'
   $('status').className = 'status ' + kind;
   $('status').textContent = text;
@@ -60,25 +62,34 @@ async function handleUpload() {
         if (phase === 'uploading') setStatus(t('status.uploading'));
         if (phase === 'creating-media') { $('bar').value = 100; setStatus(t('status.creatingMedia')); }
         if (phase === 'creating-video') setStatus(t('status.creatingVideo'));
+        if (phase === 'attaching-images') setStatus(t('status.attaching'));
       },
       onUploadCompleted: () => setStatus(t('status.done'), 'ok'),
+      onUploadWarning: (_job, error) => { setStatus(t('status.warning'), 'err'); log(String(error)); },
       onUploadFailed: (_job, error) => { setStatus(t('status.error'), 'err'); log(String(error)); },
     });
 
-    // The cover image is its own media record, so it uploads first and rides along as images.
+    // Each image is its own media record, so it uploads first and rides along as images.
     const cover = $('image').files[0];
-    const images = cover ? [await uploadManager.uploadImage(cover)] : undefined;
+    const social = $('socialImage').files[0];
+    const images = [
+      ...(cover ? [await uploadManager.uploadImage(cover)] : []),
+      ...(social ? [await uploadManager.uploadImage(social, { useFor: IMAGE_USE_FOR.social })] : []),
+    ];
 
     uploadManager.addUploadJobs([{
       file,
       title: $('title').value.trim() || file.name,
-      description: $('description').value.trim(),
+      shortDescription: $('shortDescription').value.trim(),
+      longDescription: $('longDescription').value.trim(),
+      tags: tagsFrom('tags'),
+      ...Object.fromEntries(SEO_FIELDS.map((id) => [id, $(id).value.trim()])),
       programId: $('program').value,
       categoryId: $('category').value,
       firstAiredAt: isoFrom('firstAiredAt'),
       publishStatus: $('publishStatus').value,
       publishedAt: isoFrom('publishedAt'),
-      images,
+      images: images.length ? images : undefined,
     }]);
     const [job] = await uploadManager.start();   // resolves when the queue is drained
     if (job.status !== 'completed') return;      // failure already shown by onUploadFailed
@@ -191,6 +202,11 @@ $('updateVideoBtn').addEventListener('click', async () => {
   const patch = {};
   const newTitle = $('updTitle').value.trim();
   if (newTitle) patch.title = newTitle;
+  const short = $('updShortDescription').value.trim();
+  if (short) patch.shortDescription = short;
+  const long = $('updLongDescription').value.trim();
+  if (long) patch.longDescription = long;
+  if ($('updTags').value.trim()) patch.tags = tagsFrom('updTags');
   const prog = $('updProgram').value;
   if (prog !== '__keep__') patch.programId = prog;   // '' → unlink, id → set
   const cat = $('updCategory').value;
@@ -202,14 +218,20 @@ $('updateVideoBtn').addEventListener('click', async () => {
   const publishAt = isoFrom('updPublishedAt');
   if (publishAt) patch.publishedAt = publishAt;
   const cover = $('updImage').files[0];
+  const social = $('updSocialImage').files[0];
 
-  if (!cover && Object.keys(patch).length === 0) return alert('Nothing to change — fill in a field.');
+  if (!cover && !social && Object.keys(patch).length === 0) return alert('Nothing to change — fill in a field.');
 
   const btn = $('updateVideoBtn'); btn.disabled = true;
   $('updStatus').className = 'status'; $('updStatus').textContent = 'Updating…';
   try {
     const sdk = uploader();                          // one instance, so the token is minted once
-    if (cover) patch.images = [await sdk.uploadImage(cover)];
+    // Only the slots passed are replaced, so a new social image keeps the current cover.
+    const images = [
+      ...(cover ? [await sdk.uploadImage(cover)] : []),
+      ...(social ? [await sdk.uploadImage(social, { useFor: IMAGE_USE_FOR.social })] : []),
+    ];
+    if (images.length) patch.images = images;
     const updated = await sdk.updateVideo(videoId, patch);
     $('updStatus').className = 'status ok';
     $('updStatus').textContent = 'Updated ✓  title: ' + (updated.title ?? '—') + '  ·  programId: ' + (updated.programId ?? 'none');
@@ -328,6 +350,31 @@ $('loadCategories').addEventListener('click', async () => {
   finally { btn.disabled = false; btn.textContent = t('btn.loadCategories'); }
 });
 
+// ── tag search: click a result to add its label to the upload's Tags field ───────────
+$('searchTagsBtn').addEventListener('click', async () => {
+  if (!$('accessId').value.trim() || !$('secret').value.trim()) return alert(t('alert.enterCreds'));
+  const btn = $('searchTagsBtn'); btn.disabled = true; btn.textContent = t('btn.loading');
+  const out = $('tagResult');
+  try {
+    const { data } = await uploader().searchTags($('tagQuery').value);
+    out.innerHTML = '';
+    for (const tag of data) {
+      const row = document.createElement('button');
+      row.type = 'button'; row.className = 'video-row';
+      row.innerHTML = '<span class="video-title"></span><span class="video-meta"></span>';
+      row.querySelector('.video-title').textContent = tag.label;
+      row.querySelector('.video-meta').textContent = tag.id;
+      row.addEventListener('click', () => {
+        if (!tagsFrom('tags').includes(tag.label)) $('tags').value = [...tagsFrom('tags'), tag.label].join(', ');
+        renderLiveCode();
+      });
+      out.appendChild(row);
+    }
+    log(t('log.loadedTags', data.length));
+  } catch (e) { out.innerHTML = ''; alert(t('alert.loadFailed', e.message)); }
+  finally { btn.disabled = false; btn.textContent = t('btn.searchTags'); }
+});
+
 // ── show/hide the masked API secret (CSS class swaps which eye icon shows) ───────────
 $('toggleSecret').addEventListener('click', () => {
   const reveal = $('secret').type === 'password';
@@ -383,7 +430,11 @@ function renderLiveCode() {
   const base = $('cmsBase').value || 'https://console-program-new.thaipbsbeta.com';
   const file = $('file').files[0];
   const cover = $('image').files[0];
+  const social = $('socialImage').files[0];
+  const tags = tagsFrom('tags');
   const optional = [
+    ['longDescription', v('longDescription')],
+    ...SEO_FIELDS.map((id) => [id, v(id)]),
     ['programId', $('program').value],
     ['categoryId', $('category').value],
     ['firstAiredAt', isoFrom('firstAiredAt')],
@@ -392,7 +443,7 @@ function renderLiveCode() {
   ].filter(([, value]) => value).map(([key, value]) => `\n  ${key}: ${str(value)},`).join('');
 
   $('liveCode').querySelector('code').textContent =
-`import { CmsTwoSdk } from './sdk.js';
+`import { CmsTwoSdk, IMAGE_USE_FOR } from './sdk.js';
 
 const uploadManager = new CmsTwoSdk({
   byteark: {
@@ -407,12 +458,17 @@ const uploadManager = new CmsTwoSdk({
   },                                            // no teamId — derived from the key
   onUploadProgress: (job, progress) => console.log(progress.percent + '%'),
   onUploadCompleted: (job) => console.log('created:', job.video.id),
+  onUploadWarning: (job, error) => console.warn('images/tags not saved:', error),
 });
 
 uploadManager.addUploadJobs([{
   file,${file ? '   // ' + file.name : '   // choose a video file below'}
   title: ${orPh('title', '<title>')},
-  description: ${orPh('description', '')},${optional}${cover ? '\n  images: [await uploadManager.uploadImage(coverFile)],' : ''}
+  shortDescription: ${orPh('shortDescription', '')},${optional}${tags.length ? '\n  tags: [' + tags.map(str).join(', ') + '],' : ''}${
+  cover || social ? '\n  images: [' + [
+    cover && 'await uploadManager.uploadImage(coverFile)',
+    social && 'await uploadManager.uploadImage(socialFile, { useFor: IMAGE_USE_FOR.social })',
+  ].filter(Boolean).join(',\n           ') + '],' : ''}
 }]);
 
 await uploadManager.start();`;

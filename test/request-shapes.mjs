@@ -566,6 +566,30 @@ const checks = {
     assert.ok(!calls.some((c) => c.path === '/audios'));
   },
 
+  async 'uploadAudio: a refused source-upload URL fails before ByteArk, naming the role patch'() {
+    fakeByteArk();
+    bytearkUploadCount = 0;
+    const calls = fakeCms({ ...AUDIO_ROUTES, 'POST /audios/source-upload-url': () => [403, { message: 'Forbidden' }] });
+    await assert.rejects(newSdk().uploadAudio(file('ep.mp3', 'audio/mpeg')), { status: 403, message: /!772 and `migration:patch-upload-bot-role`/ });
+    assert.equal(bytearkUploadCount, 0);
+    assert.ok(!calls.some((c) => c.method === 'PUT' || c.path === '/audios'));
+  },
+
+  async 'uploadAudio: a failed create stops the source copy'() {
+    fakeByteArk();
+    const calls = fakeCms({ ...AUDIO_ROUTES, 'POST /audios': () => [422, { message: 'bad programId' }] });
+    await assert.rejects(newSdk().uploadAudio(file('ep.mp3', 'audio/mpeg')), /bad programId/);
+    assert.equal(calls.find((c) => c.method === 'PUT').signal?.aborted, true);
+    assert.ok(!calls.some((c) => c.path === '/audios/aud-1/source'));
+  },
+
+  async 'a 403 on any audio call names the role patch, a video 403 still names the key'() {
+    fakeCms({ 'GET /audios/search': () => [403, {}], 'POST /media/files': () => [403, {}] });
+    const sdk = newSdk();
+    await assert.rejects(sdk.listAudios(), /!772/);
+    await assert.rejects(sdk.uploadImage(file('a.png', 'image/png')), (e) => /check your CMS-Two upload key/.test(e.message) && !/!772/.test(e.message));
+  },
+
   async 'uploadAudio: the CMS not attaching the source copy is a warning'() {
     fakeByteArk();
     fakeCms({ ...AUDIO_ROUTES, 'POST /audios/aud-1/source': () => [200, { attached: false }] });

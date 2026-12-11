@@ -309,17 +309,23 @@ export async function uploadAudio({
   assertTags(tags);
   await getAuth(cms);
 
-  // Runs beside the ByteArk upload. Settled into a value so a failure never goes unhandled.
+  // Asked before ByteArk: a CMS that refuses the upload URL (an upload-bot role without audio, say)
+  // refuses the create too, so stop before the file goes anywhere.
+  const target = await requestAudioSourceUrl(cms, file);
+  // The PUT runs beside the ByteArk upload. Settled into a value so a failure never goes unhandled.
   const stopCopy = new AbortController();
-  const source = copyAudioSource(cms, file, stopCopy.signal).then((sourceKey) => ({ sourceKey }), (error) => ({ error }));
+  const source = target
+    ? putAudioSource(target, file, stopCopy.signal).then(() => ({ sourceKey: target.sourceKey }), (error) => ({ error }))
+    : Promise.resolve({});
+  // Without an audio record there is nothing to attach the copy to, so stop sending it.
+  const stopOnError = (e) => { stopCopy.abort(); throw e; };
 
   onStatus('uploading');
-  // Without the ByteArk upload there is no audio to attach the copy to, so stop sending it.
   const key = await uploadToByteArkStream(byteark, file, { title: title || file.name, credentials: 'bytearkAudio' }, onProgress)
-    .catch((e) => { stopCopy.abort(); throw e; });
+    .catch(stopOnError);
 
   onStatus('creating-audio');
-  const created = await createAudio(cms, { ...meta, key, file, title, tagline: description });
+  const created = await createAudio(cms, { ...meta, key, file, title, tagline: description }).catch(stopOnError);
 
   onStatus('attaching-source');
   const sourceWarning = await attachAudioSource(cms, created.id, await source);
@@ -414,6 +420,12 @@ async function signAppToken(secret) {
 // Tag SDK errors with which credential set / step failed, so callers (and the demo log) can tell
 // an Upload-credential problem (ByteArk: formId/formSecret/projectKey) from a CMS-Two-credential
 // problem (cms.accessId/secret). `error.source` is 'byteark' | 'cms'.
+// A valid key still gets 403 on audio until CMS-Two gives the upload-bot role audio rights, so a
+// 403 there points at the server first, not at the key.
+const audio403Hint = (status, path) => (status === 403 && path.startsWith('/audios')
+  ? ' — CMS-Two may not let upload keys use audio yet: it needs cms-two !772 and `migration:patch-upload-bot-role` run on that environment. If both are done, check your upload key (cms.accessId / cms.secret).'
+  : null);
+
 const isRetryable = (e) => e.status === undefined || e.status >= 500 || e.status === 408 || e.status === 429;
 
 function sdkError(source, message, cause) {
@@ -551,9 +563,9 @@ async function authedWrite(cms, method, path, makeBody) {
   if (!res.ok) {
     const detail = json.message || json.errorMessage || ('HTTP ' + res.status);
     // 401/403 here point back at the upload key (expired/revoked, or lacks scope for this team).
-    const hint = (res.status === 401 || res.status === 403)
+    const hint = audio403Hint(res.status, path) ?? ((res.status === 401 || res.status === 403)
       ? ' — check your CMS-Two upload key (cms.accessId / cms.secret).'
-      : '';
+      : '');
     throw Object.assign(sdkError('cms', 'CMS-Two ' + method + ' ' + path + ' failed: ' + detail + hint), { status: res.status });
   }
   return json;
@@ -575,9 +587,9 @@ async function authedGet(cms, path) {
   cms.log?.('  ' + res.status + ':'); cms.log?.(json);
   if (!res.ok) {
     const detail = json.message || json.errorMessage || ('HTTP ' + res.status);
-    const hint = res.status === 401 ? ' — check your CMS-Two upload key (cms.accessId / cms.secret).'
+    const hint = audio403Hint(res.status, path) ?? (res.status === 401 ? ' — check your CMS-Two upload key (cms.accessId / cms.secret).'
       : res.status === 403 ? ' — check your CMS-Two upload key (cms.accessId / cms.secret); a key reads only its own team\'s videos.'
-      : '';
+      : '');
     throw Object.assign(sdkError('cms', 'CMS-Two ' + path + ' failed: ' + detail + hint), { status: res.status });
   }
   return json;
@@ -696,16 +708,19 @@ const enclosureType = (file) => (ENCLOSURE_TYPES.includes(file.type)
   ? file.type
   : ENCLOSURE_TYPE_BY_EXTENSION[file.name.slice(file.name.lastIndexOf('.')).toLowerCase()] ?? null);
 
-// Store a copy of the file for the RSS enclosure: ask the CMS for an upload URL, then PUT the file
-// there. Resolves with the sourceKey, or null for a format the feed cannot carry.
-async function copyAudioSource(cms, file, signal) {
+// A copy of the file for the RSS enclosure: ask the CMS for an upload URL, then PUT the file there.
+// Resolves with { sourceKey, uploadUrl, contentType }, or null for a format the feed cannot carry.
+async function requestAudioSourceUrl(cms, file) {
   const contentType = enclosureType(file);
   if (!contentType) return null;
   const { sourceKey, uploadUrl } = await authedWrite(cms, 'POST', '/audios/source-upload-url', (teamId) => ({ teamId, contentType }));
+  return { sourceKey, uploadUrl, contentType };
+}
+
+async function putAudioSource({ uploadUrl, contentType }, file, signal) {
   // Plain fetch with only the content type: the URL is presigned, and other headers break its signature.
   const res = await fetch(uploadUrl, { method: 'PUT', body: file, headers: { 'content-type': contentType }, signal });
   if (!res.ok) throw sdkError('cms', 'storing the source copy failed: HTTP ' + res.status);
-  return sourceKey;
 }
 
 // Point the audio's RSS enclosure at the stored copy. Returns a warning (an Error) or null: the

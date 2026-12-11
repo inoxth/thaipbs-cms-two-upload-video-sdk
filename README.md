@@ -126,9 +126,12 @@ of handle (`.onProgress`, `.onStatus`, `await`, `.whenReady()`). Statuses: `uplo
 `creating-audio` → `attaching-source` → `attaching-images` → `done`.
 
 For an **MP3 or M4A** file the SDK also stores a copy of the original, which is what the podcast
-RSS feed links to. Other formats upload and play in the CMS but stay out of the feed. If storing
-that copy fails, the audio is still created and the result carries a `warning`; the same goes for
-images and tags.
+RSS feed links to. Other formats upload and play in the CMS but stay out of the feed. The SDK asks
+the CMS for the copy's upload URL before the ByteArk upload, so a refusal (a 403 when CMS-Two does
+not let upload keys use audio yet: cms-two !772 and `migration:patch-upload-bot-role`) fails before
+any file is sent. If storing the copy fails later, the audio is still created and the result
+carries a `warning`; the same goes for images and tags. If the ByteArk upload or the audio create
+fails, the copy stops.
 
 The storage upload URL comes from the CMS, and the file is sent to it straight from the browser,
 so your page's origin must also be allowed by the media bucket's CORS rules.

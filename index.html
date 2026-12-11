@@ -492,8 +492,9 @@ await uploadManager.updateVideo(videoId, { tags: [data[0], 'new label'] });</cod
         <p>The file goes to the podcast ByteArk project (<code>bytearkAudio</code>); the CMS only takes
            processing updates for audio from that project. For an MP3 or M4A file the SDK also stores a copy
            of the original, which the podcast RSS feed links to. Other formats upload and play but stay out of
-           the feed. A failed copy, like failed images or tags, leaves the audio created and sets
-           <code>warning</code>.</p>
+           the feed. The copy's upload URL is asked for before the ByteArk upload, so a refusal (a 403 when
+           CMS-Two does not let upload keys use audio yet) fails before any file is sent. A copy that fails
+           later, like failed images or tags, leaves the audio created and sets <code>warning</code>.</p>
         <p class="hint">The copy is sent from the browser straight to the storage URL the CMS hands out, so
            your page's origin must also be allowed by the media bucket's CORS rules.</p>
         <table class="params">

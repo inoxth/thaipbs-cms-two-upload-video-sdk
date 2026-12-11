@@ -10,19 +10,25 @@ Audio upload.
 - `uploadAudio(file, metadata)`, `getAudioById()`, `listAudios()`, `updateAudio()`, taking the same
   metadata as video. Audio uploads with a separate `bytearkAudio` set of form credentials, which
   must be the podcast ByteArk project's.
-- For MP3 and M4A files the SDK stores a copy of the original for the podcast RSS feed. If that
-  fails, the audio is still created and the result carries a `warning`.
+- For MP3 and M4A files the SDK stores a copy of the original for the podcast RSS feed. It asks the
+  CMS for the copy's upload URL before the ByteArk upload starts, and a refusal there fails the
+  upload before any file is sent. If the copy itself fails, the audio is still created and the
+  result carries a `warning`.
 - ByteArk uploads, video included, now fail instead of hanging when ByteArk marks the upload
   failed, cannot create it, or sends no bytes for 5 minutes. The ByteArk upload library (1.3.5)
   never reports these itself. A failed or stalled transfer says to check the connection; a refused
   upload keeps the 1.0 message about the Upload credentials.
-- If the ByteArk upload of an audio file fails, the source copy stops too.
+- If the ByteArk upload or the audio create fails, the source copy stops too.
+- A 403 on an audio call says CMS-Two may not let upload keys use audio yet (cms-two !772 and
+  `migration:patch-upload-bot-role`), before pointing at the upload key.
 - Demo page: an audio upload card.
 
 ### Needs on the CMS-Two side
 
-- Audio: CMS-Two where upload keys can write audio. On a CMS-Two that already has upload keys, its
-  upload-key role update (`migration:patch-upload-bot-role`) must have run once.
+- Audio: cms-two !772 (upload keys can write audio), and its upload-key role update
+  (`migration:patch-upload-bot-role`) run once on each environment.
+- The MP3/M4A copy is sent from the browser to the media bucket, so the bucket's CORS rules must
+  allow your page's origin.
 
 ## 1.1.0
 

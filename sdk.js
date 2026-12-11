@@ -276,15 +276,18 @@ export async function uploadVideo({
   return { media, video, ...(warning ? { warning } : {}) };
 }
 
-// The record already exists when this runs, so a failure comes back as a warning instead of failing
-// the upload: retrying is an update with the same { images, tags }, never a second file upload.
-async function attachDetails(record, { images, tags }, onStatus, update) {
+// The record already exists when this runs, so a rejected image or tag comes back as a warning
+// instead of failing the upload: retrying is an update with the same { images, tags }, never a
+// second file upload. A 401, 403 or 5xx is a key or server problem the caller must see, so it fails
+// the upload, carrying the created record (error.video / error.audio) for that same retry.
+async function attachDetails(record, { images, tags }, onStatus, update, kind = 'video') {
   if (!images?.length && !tags?.length) return { record };
   onStatus('attaching-images');
   try {
     return { record: await update(record.id, { images, tags }) };
-  } catch (warning) {
-    return { record, warning };
+  } catch (e) {
+    if (e.status === 401 || e.status === 403 || e.status >= 500) throw Object.assign(e, { [kind]: record });
+    return { record, warning: e };
   }
 }
 
@@ -321,7 +324,7 @@ export async function uploadAudio({
   onStatus('attaching-source');
   const sourceWarning = await attachAudioSource(cms, created.id, await source);
 
-  const { record: audio, warning: detailsWarning } = await attachDetails(created, { images, tags }, onStatus, (id, patch) => updateAudio(cms, id, patch));
+  const { record: audio, warning: detailsWarning } = await attachDetails(created, { images, tags }, onStatus, (id, patch) => updateAudio(cms, id, patch), 'audio');
 
   onStatus('done');
   const warnings = [sourceWarning, detailsWarning].filter(Boolean);
@@ -356,12 +359,14 @@ function jobHandle(run, { label, idOf, read, statusOf }) {
           status = statusOf(record);
           if (status === 'completed') return record;
         } catch (e) {
-          // A 4xx will not fix itself; a 5xx or a dropped connection during a long transcode may.
-          if (e.status < 500 || ++misses >= 3) throw e;
+          // A 4xx will not fix itself, except a timeout or rate limit. A 5xx or an error with no
+          // status (no connection) may pass during a long transcode, so allow three in a row.
+          if (!isRetryable(e) || ++misses >= 3) throw e;
         }
         if (status === 'failed') throw sdkError('cms', label + ' ' + id + ' failed to process.');
         if (Date.now() >= deadline) {
-          throw sdkError('cms', label + ' ' + id + ' is still ' + status + ' after ' + Math.round(timeoutMs / 60000) + ' min; call whenReady() again to keep waiting.');
+          const waited = timeoutMs < 60000 ? Math.round(timeoutMs / 1000) + ' s' : Math.round(timeoutMs / 60000) + ' min';
+          throw sdkError('cms', label + ' ' + id + ' is ' + (status ? 'still ' + status : 'not ready') + ' after ' + waited + '; call whenReady() again to keep waiting.');
         }
         await new Promise((r) => setTimeout(r, intervalMs));
       }
@@ -409,6 +414,8 @@ async function signAppToken(secret) {
 // Tag SDK errors with which credential set / step failed, so callers (and the demo log) can tell
 // an Upload-credential problem (ByteArk: formId/formSecret/projectKey) from a CMS-Two-credential
 // problem (cms.accessId/secret). `error.source` is 'byteark' | 'cms'.
+const isRetryable = (e) => e.status === undefined || e.status >= 500 || e.status === 408 || e.status === 429;
+
 function sdkError(source, message, cause) {
   const e = new Error(message);
   e.source = source;
@@ -547,7 +554,7 @@ async function authedWrite(cms, method, path, makeBody) {
     const hint = (res.status === 401 || res.status === 403)
       ? ' — check your CMS-Two upload key (cms.accessId / cms.secret).'
       : '';
-    throw sdkError('cms', 'CMS-Two ' + method + ' ' + path + ' failed: ' + detail + hint);
+    throw Object.assign(sdkError('cms', 'CMS-Two ' + method + ' ' + path + ' failed: ' + detail + hint), { status: res.status });
   }
   return json;
 }
@@ -568,8 +575,8 @@ async function authedGet(cms, path) {
   cms.log?.('  ' + res.status + ':'); cms.log?.(json);
   if (!res.ok) {
     const detail = json.message || json.errorMessage || ('HTTP ' + res.status);
-    const hint = (res.status === 401 || res.status === 403)
-      ? ' — check your CMS-Two upload key (cms.accessId / cms.secret).'
+    const hint = res.status === 401 ? ' — check your CMS-Two upload key (cms.accessId / cms.secret).'
+      : res.status === 403 ? ' — check your CMS-Two upload key (cms.accessId / cms.secret); a key reads only its own team\'s videos.'
       : '';
     throw Object.assign(sdkError('cms', 'CMS-Two ' + path + ' failed: ' + detail + hint), { status: res.status });
   }
@@ -825,9 +832,10 @@ function assertPublishable({ publishStatus, publishedAt } = {}) {
 }
 
 // Checked before the upload: otherwise a bad value only surfaces in the update after the create.
+// A tag object without an id would be dropped, and on an update an empty list clears every tag.
 function assertTags(tags) {
-  if (tags !== undefined && !Array.isArray(tags)) {
-    throw sdkError('cms', "tags must be an array of labels or searchTags() results, e.g. ['ข่าว'].");
+  if (tags !== undefined && (!Array.isArray(tags) || tags.some((t) => typeof t !== 'string' && !t?.id))) {
+    throw sdkError('cms', "tags must be an array of labels or searchTags() results (objects with an id), e.g. ['ข่าว'].");
   }
 }
 
@@ -858,7 +866,8 @@ function getVideoTermFields(cms) {
 // an empty spec read as data would make updateVideo send the terms back under their response
 // names, which the PUT ignores, so it would clear them.
 async function publicGet(cms, path) {
-  const res = await fetch(cms.baseUrl + '/api/v1' + path);
+  const res = await fetch(cms.baseUrl + '/api/v1' + path)
+    .catch((e) => { throw sdkError('cms', 'CMS-Two ' + path + ' could not be reached: ' + e.message, e); });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw sdkError('cms', 'CMS-Two ' + path + ' failed: ' + (json.message || 'HTTP ' + res.status));
   return json;

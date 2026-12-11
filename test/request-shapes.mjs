@@ -193,6 +193,35 @@ const checks = {
     assert.equal(reads, 1);
   },
 
+  async 'whenReady rejects when the video fails to process'() {
+    fakeByteArk();
+    let reads = 0;
+    fakeCms({ ...createRoutes, 'GET /videos/media-1': () => { reads++; return [200, { ...DRAFT, mediaVideo: { mediaVideoStatus: 'failed' } }]; } });
+    await assert.rejects(newSdk().upload(file()).whenReady({ intervalMs: 1 }), /failed to process/);
+    assert.equal(reads, 1);
+  },
+
+  async 'whenReady retries a 408 or 429, and its timeout message never says undefined'() {
+    fakeByteArk();
+    const answers = [[429, {}], [408, {}], [200, { ...DRAFT, mediaVideo: { mediaVideoStatus: 'completed' } }]];
+    fakeCms({ ...createRoutes, 'GET /videos/media-1': () => answers.shift() });
+    assert.equal((await newSdk().upload(file()).whenReady({ intervalMs: 1 })).mediaVideo.mediaVideoStatus, 'completed');
+
+    fakeByteArk();
+    fakeCms({ ...createRoutes, 'GET /videos/media-1': () => [503, {}] });
+    await assert.rejects(newSdk().upload(file()).whenReady({ intervalMs: 1, timeoutMs: 0 }), /is not ready after 0 s/);
+  },
+
+  async 'a 403 read says the key reads only its own team'() {
+    fakeCms({ 'GET /videos/v1': () => [403, { message: 'Forbidden' }] });
+    await assert.rejects(newSdk().getVideoById('v1'), { status: 403, message: /own team/ });
+  },
+
+  async 'an unreachable public read is wrapped like an authed one'() {
+    globalThis.fetch = async () => { throw new TypeError('fetch failed'); };
+    await assert.rejects(newSdk().listVideoTerms(), { source: 'cms', message: /could not be reached: fetch failed/ });
+  },
+
   async 'whenReady gives up after timeoutMs'() {
     fakeByteArk();
     fakeCms({ ...createRoutes, 'GET /videos/media-1': () => [200, DRAFT] });
@@ -334,7 +363,7 @@ const checks = {
   async 'a failed details update keeps the job completed, sets job.error and fires onUploadWarning once'() {
     fakeByteArk();
     bytearkUploadCount = 0;
-    fakeCms({ ...createRoutes, ...updateRoutes(() => [500, { message: 'term save failed' }]) });
+    fakeCms({ ...createRoutes, ...updateRoutes(() => [422, { message: 'term save failed' }]) });
     const seen = [];
     const sdk = newSdk({
       onUploadCompleted: (job) => seen.push('completed:' + Boolean(job.error)),
@@ -354,10 +383,27 @@ const checks = {
 
   async 'upload() resolves with the warning instead of rejecting'() {
     fakeByteArk();
-    fakeCms({ ...createRoutes, ...updateRoutes(() => [500, { message: 'down' }]) });
+    fakeCms({ ...createRoutes, ...updateRoutes(() => [422, { message: 'bad image' }]) });
     const { video, warning } = await newSdk().upload(file(), { images: [COVER] });
     assert.equal(video.id, 'media-1');
-    assert.match(warning.message, /down/);
+    assert.match(warning.message, /bad image/);
+  },
+
+  async 'a 401, 403 or 5xx on the details update fails the upload and carries the created video'() {
+    for (const status of [401, 403, 500]) {
+      fakeByteArk();
+      fakeCms({ ...createRoutes, ...updateRoutes(() => [status, { message: 'no ' + status }]) });
+      await assert.rejects(newSdk().upload(file(), { tags: ['x'] }), (e) => e.status === status && e.video.id === 'media-1');
+    }
+    fakeByteArk();
+    fakeCms({ ...createRoutes, ...updateRoutes(() => [503, { message: 'down' }]) });
+    const seen = [];
+    const sdk = newSdk({ onUploadFailed: () => seen.push('failed'), onUploadWarning: () => seen.push('warning') });
+    sdk.addUploadJobs([{ file: file(), images: [COVER] }]);
+    const [job] = await sdk.start();
+    assert.equal(job.status, 'failed');
+    assert.equal(job.video.id, 'media-1');
+    assert.deepEqual(seen, ['failed']);
   },
 
   async 'searchTags sends the token, the tag taxonomy from the spec, and slims the answer'() {
@@ -378,6 +424,7 @@ const checks = {
     await assert.rejects(sdk.upload(file(), { tags: 'ข่าว,sport' }), /tags must be an array/);
     await assert.rejects(sdk.updateVideo('v1', { tags: 'ข่าว' }), /tags must be an array/);
     assert.throws(() => sdk.addUploadJobs([{ file: file(), tags: 'ข่าว' }]), /tags must be an array/);
+    await assert.rejects(sdk.updateVideo('v1', { tags: [{ label: 'x' }] }), /objects with an id/);
     assert.equal(calls.length, 0);
     await assert.rejects(sdk.uploadAudio(file('ep.mp3', 'audio/mpeg'), { tags: 'ข่าว' }), /tags must be an array/);
     assert.equal(calls.length, 0);

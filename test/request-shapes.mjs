@@ -158,6 +158,35 @@ const checks = {
     assert.equal(reads, 1);
   },
 
+  async 'whenReady rejects when the video fails to process'() {
+    bytearkUploads('bk-1');
+    let reads = 0;
+    fakeCms({ ...createRoutes, 'GET /videos/media-1': () => { reads++; return [200, { ...DRAFT, mediaVideo: { mediaVideoStatus: 'failed' } }]; } });
+    await assert.rejects(newSdk().upload(file()).whenReady({ intervalMs: 1 }), /failed to process/);
+    assert.equal(reads, 1);
+  },
+
+  async 'whenReady retries a 408 or 429, and its timeout message never says undefined'() {
+    bytearkUploads('bk-1');
+    const answers = [[429, {}], [408, {}], [200, { ...DRAFT, mediaVideo: { mediaVideoStatus: 'completed' } }]];
+    fakeCms({ ...createRoutes, 'GET /videos/media-1': () => answers.shift() });
+    assert.equal((await newSdk().upload(file()).whenReady({ intervalMs: 1 })).mediaVideo.mediaVideoStatus, 'completed');
+
+    bytearkUploads('bk-1');
+    fakeCms({ ...createRoutes, 'GET /videos/media-1': () => [503, {}] });
+    await assert.rejects(newSdk().upload(file()).whenReady({ intervalMs: 1, timeoutMs: 0 }), /is not ready after 0 s/);
+  },
+
+  async 'a 403 read says the key reads only its own team'() {
+    fakeCms({ 'GET /videos/v1': () => [403, { message: 'Forbidden' }] });
+    await assert.rejects(newSdk().getVideoById('v1'), { status: 403, message: /own team/ });
+  },
+
+  async 'an unreachable public read is wrapped like an authed one'() {
+    globalThis.fetch = async () => { throw new TypeError('fetch failed'); };
+    await assert.rejects(newSdk().listVideoTerms(), { source: 'cms', message: /could not be reached: fetch failed/ });
+  },
+
   async 'whenReady gives up after timeoutMs'() {
     bytearkUploads('bk-1');
     fakeCms({ ...createRoutes, 'GET /videos/media-1': () => [200, DRAFT] });

@@ -41,7 +41,7 @@ const ready = await myVideo.whenReady();   // playable (ready.mediaVideo.embedde
 ```
 
 `whenReady({ intervalMs = 5000, timeoutMs = 2 h })` rejects if processing fails, on a 4xx answer,
-after three failed reads in a row (server error or no connection), or once `timeoutMs` passes;
+after three failed reads in a row (server error, 408, 429 or no connection), or once `timeoutMs` passes;
 calling it again resumes waiting.
 
 What each queued job does:
@@ -119,7 +119,8 @@ short-lived `appToken` with the `secret` **locally in the browser**, exchanges i
 `POST /api/v1/upload-tokens` for a 5-minute `accessToken`, and sends that in the
 **`x-upload-token`** header on its reads and writes (a custom header, not `Authorization`, so the
 API gateway doesn't intercept it). Reads need it too: a new upload is a draft, and the CMS hides
-drafts from callers without a token. Only the field spec and term lists are read without one. **Only tokens ever cross the network** — never the raw `secret`.
+drafts from callers without a token. A key reads only its own team's videos (from CMS-Two !773 on;
+another team's video answers 403). Only the field spec and term lists are read without one. **Only tokens ever cross the network** — never the raw `secret`.
 No `teamId` is configured; it comes back from the exchange.
 
 ## Run

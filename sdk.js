@@ -192,12 +192,14 @@ export class CmsTwoSdk {
             status = v.mediaVideo?.mediaVideoStatus;
             if (status === 'completed') return v;
           } catch (e) {
-            // A 4xx will not fix itself; a 5xx or a dropped connection during a long transcode may.
-            if (e.status < 500 || ++misses >= 3) throw e;
+            // A 4xx will not fix itself, except a timeout or rate limit. A 5xx or an error with no
+            // status (no connection) may pass during a long transcode, so allow three in a row.
+            if (!isRetryable(e) || ++misses >= 3) throw e;
           }
           if (status === 'failed') throw sdkError('cms', 'Video ' + video.id + ' failed to process.');
           if (Date.now() >= deadline) {
-            throw sdkError('cms', 'Video ' + video.id + ' is still ' + status + ' after ' + Math.round(timeoutMs / 60000) + ' min; call whenReady() again to keep waiting.');
+            const waited = timeoutMs < 60000 ? Math.round(timeoutMs / 1000) + ' s' : Math.round(timeoutMs / 60000) + ' min';
+            throw sdkError('cms', 'Video ' + video.id + ' is ' + (status ? 'still ' + status : 'not ready') + ' after ' + waited + '; call whenReady() again to keep waiting.');
           }
           await new Promise((r) => setTimeout(r, intervalMs));
         }
@@ -337,6 +339,8 @@ async function signAppToken(secret) {
 // Tag SDK errors with which credential set / step failed, so callers (and the demo log) can tell
 // an Upload-credential problem (ByteArk: formId/formSecret/projectKey) from a CMS-Two-credential
 // problem (cms.accessId/secret). `error.source` is 'byteark' | 'cms'.
+const isRetryable = (e) => e.status === undefined || e.status >= 500 || e.status === 408 || e.status === 429;
+
 function sdkError(source, message, cause) {
   const e = new Error(message);
   e.source = source;
@@ -463,8 +467,8 @@ async function authedGet(cms, path) {
   cms.log?.('  ' + res.status + ':'); cms.log?.(json);
   if (!res.ok) {
     const detail = json.message || json.errorMessage || ('HTTP ' + res.status);
-    const hint = (res.status === 401 || res.status === 403)
-      ? ' — check your CMS-Two upload key (cms.accessId / cms.secret).'
+    const hint = res.status === 401 ? ' — check your CMS-Two upload key (cms.accessId / cms.secret).'
+      : res.status === 403 ? ' — check your CMS-Two upload key (cms.accessId / cms.secret); a key reads only its own team\'s videos.'
       : '';
     throw Object.assign(sdkError('cms', 'CMS-Two ' + path + ' failed: ' + detail + hint), { status: res.status });
   }
@@ -664,7 +668,8 @@ function getVideoTermFields(cms) {
 // an empty spec read as data would make updateVideo send the terms back under their response
 // names, which the PUT ignores, so it would clear them.
 async function publicGet(cms, path) {
-  const res = await fetch(cms.baseUrl + '/api/v1' + path);
+  const res = await fetch(cms.baseUrl + '/api/v1' + path)
+    .catch((e) => { throw sdkError('cms', 'CMS-Two ' + path + ' could not be reached: ' + e.message, e); });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw sdkError('cms', 'CMS-Two ' + path + ' failed: ' + (json.message || 'HTTP ' + res.status));
   return json;

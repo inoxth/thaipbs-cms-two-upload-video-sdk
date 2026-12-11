@@ -3,6 +3,9 @@
 // No dependencies: the ByteArk upload SDK is loaded from a CDN (jsDelivr serves the browser build).
 import { VideoUploadManager } from 'https://cdn.jsdelivr.net/npm/@byteark/video-upload-sdk@1.3.5/+esm';
 
+// Matches the GitHub release tag; CHANGELOG.md lists what each version changed.
+export const SDK_VERSION = '1.0.1';
+
 /*
   Usage — construct once, queue files, then start():
 
@@ -49,7 +52,8 @@ import { VideoUploadManager } from 'https://cdn.jsdelivr.net/npm/@byteark/video-
       (+ your team). Only tokens ever cross the network — never the raw `secret`.
     - The accessToken is sent in the `x-upload-token` header on the two write calls (a custom
       header, not Authorization, so the API gateway doesn't intercept it), cached, and re-minted
-      automatically when it expires (or on a 401). Polling the public GET sends no token.
+      automatically when it expires (or on a 401). Reads send it too: the CMS hides an
+      unpublished video (every new upload starts as a draft) from a caller without one.
 */
 
 // ════════════════════════════════════════════════════════════════════════════════════
@@ -111,7 +115,7 @@ export class CmsTwoSdk {
           // Validate the credential FIRST — mint (or reuse a cached) accessToken before
           // touching ByteArk, so a bad accessId/secret fails here and never leaves an
           // orphaned video in the stream. Cached across jobs; re-minted later if it expires
-          // during a long upload (authedPost re-mints on expiry / retries once on 401).
+          // during a long upload (authedWrite re-mints on expiry / retries once on 401).
           await getAuth(cms);
 
           job.status = 'uploading'; cb.onStatus?.(job, 'uploading');
@@ -171,13 +175,28 @@ export class CmsTwoSdk {
       then: (...a) => done.then(...a),
       catch: (...a) => done.catch(...a),
       finally: (...a) => done.finally(...a),
-      // poll Thai PBS Video CMS until processed; resolves with the video (mediaVideo.embeddedUrl)
-      async whenReady({ intervalMs = 5000 } = {}) {
+      // poll Thai PBS Video CMS until processed; resolves with the video (mediaVideo.embeddedUrl).
+      // Rejects on a failed read, a failed transcode, or after timeoutMs, so it never polls forever.
+      async whenReady({ intervalMs = 5000, timeoutMs = 2 * 60 * 60 * 1000 } = {}) {
         const { video } = await done;
+        const deadline = Date.now() + timeoutMs;
+        let status, misses = 0;
         while (true) {
-          const v = await getVideoById(cms, video.id);
-          if (v?.mediaVideo?.mediaVideoStatus === 'completed') return v;
-          if (v?.mediaVideo?.mediaVideoStatus === 'failed') throw new Error('Video processing failed');
+          try {
+            const v = await getVideoById(cms, video.id);
+            misses = 0;
+            status = v.mediaVideo?.mediaVideoStatus;
+            if (status === 'completed') return v;
+          } catch (e) {
+            // A 4xx will not fix itself, except a timeout or rate limit. A 5xx or an error with no
+            // status (no connection) may pass during a long transcode, so allow three in a row.
+            if (!isRetryable(e) || ++misses >= 3) throw e;
+          }
+          if (status === 'failed') throw sdkError('cms', 'Video ' + video.id + ' failed to process.');
+          if (Date.now() >= deadline) {
+            const waited = timeoutMs < 60000 ? Math.round(timeoutMs / 1000) + ' s' : Math.round(timeoutMs / 60000) + ' min';
+            throw sdkError('cms', 'Video ' + video.id + ' is ' + (status ? 'still ' + status : 'not ready') + ' after ' + waited + '; call whenReady() again to keep waiting.');
+          }
           await new Promise((r) => setTimeout(r, intervalMs));
         }
       },
@@ -300,6 +319,8 @@ async function signAppToken(secret) {
 // Tag SDK errors with which credential set / step failed, so callers (and the demo log) can tell
 // an Upload-credential problem (ByteArk: formId/formSecret/projectKey) from a CMS-Two-credential
 // problem (cms.accessId/secret). `error.source` is 'byteark' | 'cms'.
+const isRetryable = (e) => e.status === undefined || e.status >= 500 || e.status === 408 || e.status === 429;
+
 function sdkError(source, message, cause) {
   const e = new Error(message);
   e.source = source;
@@ -327,7 +348,7 @@ async function getAuth(cms, force = false) {
     const hint = res.status === 401
       ? ' — check your CMS-Two upload key (cms.accessId / cms.secret).'
       : '';
-    throw sdkError('cms', 'CMS-Two rejected the upload key: ' + detail + hint);
+    throw Object.assign(sdkError('cms', 'CMS-Two rejected the upload key: ' + detail + hint), { status: res.status });
   }
   cms._auth = { accessToken: json.accessToken, teamId: json.teamId, expiresAtMs: Date.parse(json.expiresAt) };
   return cms._auth;
@@ -411,11 +432,12 @@ async function authedWrite(cms, method, path, makeBody) {
 }
 
 // Authenticated GET: attaches the accessToken (x-upload-token) so the API scopes the result to the
-// key's readable team(s). Re-mints the token once on a 401, mirroring authedPost.
+// key's readable team(s). Re-mints the token once on a 401, mirroring authedWrite.
 async function authedGet(cms, path) {
   const send = (auth) => {
     cms.log?.('GET /api/v1' + path + ' →');
-    return fetch(cms.baseUrl + '/api/v1' + path, { headers: { 'x-upload-token': auth.accessToken } });
+    return fetch(cms.baseUrl + '/api/v1' + path, { headers: { 'x-upload-token': auth.accessToken } })
+      .catch((e) => { throw sdkError('cms', 'CMS-Two ' + path + ' could not be reached: ' + e.message, e); });
   };
 
   let auth = await getAuth(cms);
@@ -425,10 +447,10 @@ async function authedGet(cms, path) {
   cms.log?.('  ' + res.status + ':'); cms.log?.(json);
   if (!res.ok) {
     const detail = json.message || json.errorMessage || ('HTTP ' + res.status);
-    const hint = (res.status === 401 || res.status === 403)
-      ? ' — check your CMS-Two upload key (cms.accessId / cms.secret).'
+    const hint = res.status === 401 ? ' — check your CMS-Two upload key (cms.accessId / cms.secret).'
+      : res.status === 403 ? ' — check your CMS-Two upload key (cms.accessId / cms.secret); a key reads only its own team\'s videos.'
       : '';
-    throw sdkError('cms', 'CMS-Two ' + path + ' failed: ' + detail + hint);
+    throw Object.assign(sdkError('cms', 'CMS-Two ' + path + ' failed: ' + detail + hint), { status: res.status });
   }
   return json;
 }
@@ -511,9 +533,10 @@ export function uploadImage(cms, file, { parentFolderId = '' } = {}) {
 }
 
 // Look up a video by its id (poll until video.mediaVideo.mediaVideoStatus is 'completed').
-// Public endpoint — no token needed, so polling works for the whole transcoding duration.
+// Sends the token: without one the CMS answers 404 for any video that is not published yet.
+// Throws on a non-OK answer, so callers never mistake an error body for a video.
 export function getVideoById(cms, videoId) {
-  return publicGet(cms, '/videos/' + videoId);
+  return authedGet(cms, '/videos/' + videoId);
 }
 
 // Update an existing video. The CMS update is a full PUT, so we fetch the current video, override
@@ -523,13 +546,10 @@ export function getVideoById(cms, videoId) {
 // images (records from uploadImage). Pass '' to clear a field.
 export async function updateVideo(cms, videoId, { categoryId, publishStatus, publishedAt, images, ...patch } = {}) {
   assertPublishable({ publishStatus, publishedAt });   // before the round-trips, not during them
-  // Both GETs are public and independent. The spec bridges term names: the update body keys terms
+  // The two GETs are independent. The spec bridges term names: the update body keys terms
   // by reqBodyFieldName (e.g. "tagIds") but the GET returns them under resBodyFieldName ("tags"),
   // so without it the PUT would clear the terms.
   const [current, keyMap] = await Promise.all([getVideoById(cms, videoId), getVideoTermFieldMap(cms)]);
-  if (!current || !current.id) {
-    throw sdkError('cms', 'CMS-Two video ' + videoId + ' not found.');
-  }
   const termIds = termsToTermIds(current.terms, keyMap);
   if (categoryId) termIds[CATEGORY_FIELD] = { value: categoryId, isCreated: true };
   else if (categoryId !== undefined) delete termIds[CATEGORY_FIELD];
@@ -579,13 +599,19 @@ function getVideoTermFields(cms) {
   cms._videoTermFields ??= publicGet(cms, '/settings/custom-fields?limit=50').then(({ data = [] }) => {
     const videoSpec = data.find((d) => d.type === 'video');
     return (videoSpec?.settings || []).filter((s) => s.type === 'term');
-  });
+  }).catch((e) => { cms._videoTermFields = null; throw e; });
   return cms._videoTermFields;
 }
 
-// GET an endpoint that needs no token (the CMS serves these publicly).
-function publicGet(cms, path) {
-  return fetch(cms.baseUrl + '/api/v1' + path).then((r) => r.json()).catch(() => ({}));
+// GET an endpoint that needs no token (the CMS serves these publicly). Throws on a non-OK answer:
+// an empty spec read as data would make updateVideo send the terms back under their response
+// names, which the PUT ignores, so it would clear them.
+async function publicGet(cms, path) {
+  const res = await fetch(cms.baseUrl + '/api/v1' + path)
+    .catch((e) => { throw sdkError('cms', 'CMS-Two ' + path + ' could not be reached: ' + e.message, e); });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw sdkError('cms', 'CMS-Two ' + path + ' failed: ' + (json.message || 'HTTP ' + res.status));
+  return json;
 }
 
 // resBodyFieldName → reqBodyFieldName. Only "tags"/"primaryTags" differ in the default spec,

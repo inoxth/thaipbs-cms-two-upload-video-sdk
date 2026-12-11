@@ -39,6 +39,10 @@ const { video } = await myVideo;           // Thai PBS Video CMS video record cr
 const ready = await myVideo.whenReady();   // playable (ready.mediaVideo.embeddedUrl)
 ```
 
+`whenReady({ intervalMs = 5000, timeoutMs = 2 h })` rejects if processing fails, on a 4xx answer,
+after three failed reads in a row (server error, 408, 429 or no connection), or once `timeoutMs` passes;
+calling it again resumes waiting.
+
 What each queued job does:
 1. Uploads the file to the media service.
 2. Registers a **media-video** in the Thai PBS Video CMS library (`POST /api/v1/media/files`) — the record
@@ -47,7 +51,8 @@ What each queued job does:
 
 `start()` resolves as soon as every job's records exist; processing continues on the media
 service. Poll `uploadManager.getVideoById(job.video.id)` (or `myVideo.whenReady()`) until
-`video.mediaVideo.mediaVideoStatus` is `completed`.
+`video.mediaVideo.mediaVideoStatus` is `completed`. `getVideoById` rejects on an error answer, so a
+polling loop needs a `catch`.
 
 ## Files
 - `sdk.js` — **the file you copy**: the `CmsTwoSdk` class + every Thai PBS Video CMS call. No DOM, no dependencies.
@@ -56,17 +61,22 @@ service. Poll `uploadManager.getVideoById(job.video.id)` (or `myVideo.whenReady(
 - `styles.css` — styling (Thai PBS Video CMS design tokens).
 - `i18n.js` — EN/TH text for the page.
 - `proxy.mjs` — a tiny Node server that serves these static files, and can *optionally* proxy `/api/*`
-  to a CMS environment. **Auth is no longer proxied** — the SDK signs its own short-lived tokens and
-  exchanges them, so nothing sensitive passes through it. The proxy is now only useful to let a
-  localhost page call a remote CMS without adding your origin to its CORS allow-list (see below).
+  to a CMS environment, passing the short-lived `x-upload-token` along. The raw `secret` never
+  passes through it. It is only useful to let a localhost page call a remote CMS without adding
+  your origin to its CORS allow-list (see below).
+- `CHANGELOG.md` — what each version changed. `SDK_VERSION` in `sdk.js` names the version you have.
+- `test/request-shapes.mjs` — checks the requests the SDK builds against a fake CMS:
+  `node test/request-shapes.mjs` (Node 24+, no install).
 
 ## Auth model
 
 The SDK is given an **`accessId` + `secret`** (an *upload key* the Thai PBS team issues). It signs a
 short-lived `appToken` with the `secret` **locally in the browser**, exchanges it at
 `POST /api/v1/upload-tokens` for a 5-minute `accessToken`, and sends that in the
-**`x-upload-token`** header on the two write calls (a custom header, not `Authorization`, so the
-API gateway doesn't intercept it). **Only tokens ever cross the network** — never the raw `secret`.
+**`x-upload-token`** header on its reads and writes (a custom header, not `Authorization`, so the
+API gateway doesn't intercept it). Reads need it too: a new upload is a draft, and the CMS hides
+drafts from callers without a token. Reads are limited to the key's own team; reading another
+team's video returns 403. Only the field spec and term lists are read without one. **Only tokens ever cross the network** — never the raw `secret`.
 No `teamId` is configured; it comes back from the exchange.
 
 ## Run

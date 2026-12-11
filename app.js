@@ -111,8 +111,18 @@ function showPreview(state, url) {
 // Check the video every 5s; show "processing" until mediaVideoStatus is completed, then play
 // the Thai PBS Video CMS player using the embeddedUrl from that same GET response.
 async function whenReadyShowPlayer(videoId) {
+  const sdk = uploader();   // one instance, so its token is reused across polls
+  let misses = 0;
   while (true) {
-    const video = await uploader().getVideoById(videoId);
+    let video;
+    // Same rule as whenReady(): a 4xx stops, a server error or dropped connection is retried up to 3 times in a row.
+    try { video = await sdk.getVideoById(videoId); misses = 0; }
+    catch (e) {
+      log(String(e));
+      if ((e.status < 500 && e.status !== 408 && e.status !== 429) || ++misses >= 3) { setStatus(t('status.error'), 'err'); return; }
+      await new Promise((r) => setTimeout(r, 5000));
+      continue;
+    }
     const status = video?.mediaVideo?.mediaVideoStatus;
     if (status === 'completed') {
       showPreview('embed', video.mediaVideo.embeddedUrl);
@@ -141,7 +151,8 @@ $('refresh').addEventListener('click', async () => {
       showPreview('processing');
       setStatus(t('status.processing', status), 'info');
     }
-  } finally { btn.disabled = false; }
+  } catch (e) { setStatus(t('status.error'), 'err'); log(String(e)); }
+  finally { btn.disabled = false; }
 });
 
 // ── program dropdown ────────────────────────────────────────────────────────────────

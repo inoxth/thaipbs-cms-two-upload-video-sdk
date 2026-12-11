@@ -23,7 +23,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const cors = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET,POST,PUT,DELETE,OPTIONS',
-  'access-control-allow-headers': 'content-type,x-api-server-secret',
+  'access-control-allow-headers': 'content-type,x-api-server-secret,x-upload-token',
 };
 
 const server = http.createServer(async (req, res) => {
@@ -41,6 +41,7 @@ const server = http.createServer(async (req, res) => {
         headers: {
           ...(req.headers['content-type'] ? { 'content-type': req.headers['content-type'] } : {}),
           ...(req.headers['x-api-server-secret'] ? { 'x-api-server-secret': req.headers['x-api-server-secret'] } : {}),
+          ...(req.headers['x-upload-token'] ? { 'x-upload-token': req.headers['x-upload-token'] } : {}),
         },
         body,
       });

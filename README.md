@@ -67,7 +67,7 @@ leave out keeps its value and `''` clears it.
 | `shortDescription` | tagline | The short text shown in previews and search results. |
 | `longDescription` | description | HTML, as the CMS editor stores it. |
 | `description` | tagline on create | **Legacy.** On create it is the short text, as in 1.0. On `updateVideo()` it is the CMS field itself, the long text. Use the two names above instead. |
-| `tags` | tags | An array of labels (`['ข่าว', 'sport']`) or results of `searchTags()`. A label with no tag yet creates one, shared with every team; labels are case-sensitive ("News" and "news" are two tags). Labels need cms-two !773 in production. A tag object needs its `id`. On an update the list replaces the video's tags; `[]` removes them. |
+| `tags` | tags | An array of labels (`['ข่าว', 'sport']`) or results of `searchTags()`. A label with no tag yet creates one, shared with every team; labels are case-sensitive ("News" and "news" are two tags). Labels require a CMS-Two server update (cms-two !773). A tag object needs its `id`. On an update the list replaces the video's tags; `[]` removes them. |
 | `programId` | programId | From `listPrograms()`. |
 | `categoryId` | video-category | A termId from `listVideoTerms('video-category')`. |
 | `firstAiredAt` | firstAiredAt | ISO timestamp. |

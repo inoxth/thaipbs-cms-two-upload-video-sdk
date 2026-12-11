@@ -5,9 +5,8 @@ from the tag you want.
 
 ## 1.1.0
 
-> **Requires cms-two !773 (and !772 for team tags) in production before release.** Without !773 a
-> tag label can attach a term from another taxonomy (a video or programme category with the same
-> label) and the save still answers 200.
+> **Requires a CMS-Two server update (cms-two !773, and !772 for team tags) in production before
+> release.**
 
 More video metadata. Calls written for 1.0 still run: `description` on a create still means the
 short text, and publish options are unchanged. Read "Behaviour changes" before upgrading.
@@ -53,13 +52,12 @@ short text, and publish options are unchanged. Read "Behaviour changes" before u
   an existing tag.
 - Setting only the social image on a video with no cover hides the automatic cover on the public
   site: the CMS falls back to the media or programme cover only when a video has no images at all.
-  Pass a cover with it. Fixing this needs a cms-two change: the legacy and v1 video mappers must fall
-  back per slot (`display`, `general-cover`) instead of only when `images` is empty.
+  Pass a cover with it.
 
 ### Needs on the CMS-Two side
 
-- `tags` given as labels: cms-two !773 (tag lookup by taxonomy and team).
-- `searchTags()` returning your team's tags: cms-two !772 (upload keys can read tags) and !773.
+- `tags` given as labels: cms-two !773.
+- `searchTags()` returning your team's tags: cms-two !772 and !773.
   Before that it returns the shared tags only.
 - Everything else: any CMS-Two that 1.0 works with.
 

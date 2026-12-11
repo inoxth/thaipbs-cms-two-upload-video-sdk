@@ -85,8 +85,8 @@ Fixes. The calls and their options are unchanged, but some now reject where 1.0 
   resolved `{}` or the error body, so a polling loop written for 1.0 needs a `catch`.
 - `getVideoById()` needs a valid upload key for every video, published ones included. It gets a
   token first when there is none cached or the cached one is about to expire.
-- Once CMS-Two !773 is live, a key reads only its own team's videos. `getVideoById()` on another
-  team's video, published or not, rejects with 403 ("a key reads only its own team's videos").
+- Reads are limited to the key's own team. Reading another team's video returns 403 (check your
+  upload key).
 - `listVideoTerms()` rejects when the CMS answers with an error. 1.0 resolved `[]`.
 
 ## 1.0.0

@@ -120,8 +120,8 @@ short-lived `appToken` with the `secret` **locally in the browser**, exchanges i
 `POST /api/v1/upload-tokens` for a 5-minute `accessToken`, and sends that in the
 **`x-upload-token`** header on its reads and writes (a custom header, not `Authorization`, so the
 API gateway doesn't intercept it). Reads need it too: a new upload is a draft, and the CMS hides
-drafts from callers without a token. A key reads only its own team's videos (from CMS-Two !773 on;
-another team's video answers 403). Only the field spec and term lists are read without one. **Only tokens ever cross the network** — never the raw `secret`.
+drafts from callers without a token. Reads are limited to the key's own team; reading another
+team's video returns 403. Only the field spec and term lists are read without one. **Only tokens ever cross the network** — never the raw `secret`.
 No `teamId` is configured; it comes back from the exchange.
 
 ## Run

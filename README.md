@@ -67,7 +67,7 @@ leave out keeps its value and `''` clears it.
 | `shortDescription` | tagline | The short text shown in previews and search results. |
 | `longDescription` | description | HTML, as the CMS editor stores it. |
 | `description` | tagline on create | **Legacy.** On create it is the short text, as in 1.0. On `updateVideo()` it is the CMS field itself, the long text. Use the two names above instead. |
-| `tags` | tags | An array of labels (`['ข่าว', 'sport']`) or results of `searchTags()`. A label with no tag yet creates one, shared with every team; labels are case-sensitive ("News" and "news" are two tags). Labels need cms-two !773 in production. A tag object needs its `id`. On an update the list replaces the video's tags; `[]` removes them. |
+| `tags` | tags | An array of labels (`['ข่าว', 'sport']`) or results of `searchTags()`. A label with no tag yet creates one, shared with every team; labels are case-sensitive ("News" and "news" are two tags). Labels require a CMS-Two server update (cms-two !773). A tag object needs its `id`. On an update the list replaces the video's tags; `[]` removes them. |
 | `programId` | programId | From `listPrograms()`. |
 | `categoryId` | video-category | A termId from `listVideoTerms('video-category')`. |
 | `firstAiredAt` | firstAiredAt | ISO timestamp. |
@@ -157,8 +157,8 @@ short-lived `appToken` with the `secret` **locally in the browser**, exchanges i
 `POST /api/v1/upload-tokens` for a 5-minute `accessToken`, and sends that in the
 **`x-upload-token`** header on its reads and writes (a custom header, not `Authorization`, so the
 API gateway doesn't intercept it). Reads need it too: a new upload is a draft, and the CMS hides
-drafts from callers without a token. A key reads only its own team's videos (from CMS-Two !773 on;
-another team's video answers 403). Only the field spec and term lists are read without one. **Only tokens ever cross the network** — never the raw `secret`.
+drafts from callers without a token. Reads are limited to the key's own team; reading another
+team's video returns 403. Only the field spec and term lists are read without one. **Only tokens ever cross the network** — never the raw `secret`.
 No `teamId` is configured; it comes back from the exchange.
 
 ## Run

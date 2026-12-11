@@ -246,8 +246,8 @@ player.src = ready.mediaVideo.embeddedUrl;</code></pre>
         <h3><code>getVideoById(videoId)</code> <span class="badge">async → Video</span></h3>
         <p>Fetch a video by its id (<code>GET /api/v1/videos/:videoId</code>, sends the
            <code>x-upload-token</code>, because a new upload is a draft and the CMS hides drafts from
-           callers without one) — use <code>job.video.id</code> from the upload. Your key reads only its
-           own team's videos: once CMS-Two !773 is live, another team's video throws a 403. Throws if the CMS
+           callers without one) — use <code>job.video.id</code> from the upload. Reads are limited to your
+           key's own team; another team's video throws a 403. Throws if the CMS
            answers with an error. Returns the full video record. The transcoding status and player URL live
            under <code>mediaVideo</code>; poll until <code>mediaVideo.mediaVideoStatus === 'completed'</code>,
            then play <code>mediaVideo.embeddedUrl</code>.</p>

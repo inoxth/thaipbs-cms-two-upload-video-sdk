@@ -50,8 +50,9 @@ What each queued job does:
    the processing webhook updates.
 3. Creates the **video** record with the metadata (`POST /api/v1/videos`), linked to the media.
 4. If you passed `images` or `tags`, saves them with an update (`PUT /api/v1/videos/:id`); the create
-   call cannot carry them. If this step fails the job still completes: `job.error` is set and
-   `onUploadWarning(job, error)` fires (`upload()` resolves with `warning`). Retry with
+   call cannot carry them. If the CMS rejects an image or tag the job still completes: `job.error` is
+   set and `onUploadWarning(job, error)` fires (`upload()` resolves with `warning`). A 401, 403 or 5xx
+   fails the job instead, with `job.video` (or `error.video`) set. Either way, retry with
    `uploadManager.updateVideo(job.video.id, { images: job.images, tags: job.tags })`; the file is
    never uploaded twice.
 
@@ -66,12 +67,12 @@ leave out keeps its value and `''` clears it.
 | `shortDescription` | tagline | The short text shown in previews and search results. |
 | `longDescription` | description | HTML, as the CMS editor stores it. |
 | `description` | tagline on create | **Legacy.** On create it is the short text, as in 1.0. On `updateVideo()` it is the CMS field itself, the long text. Use the two names above instead. |
-| `tags` | tags | An array of labels (`['ข่าว', 'sport']`) or results of `searchTags()`. A label with no tag yet creates one; labels need CMS-Two with tag lookup by taxonomy. On an update the list replaces the video's tags; `[]` removes them. |
+| `tags` | tags | An array of labels (`['ข่าว', 'sport']`) or results of `searchTags()`. A label with no tag yet creates one, shared with every team; labels are case-sensitive ("News" and "news" are two tags). Labels need cms-two !773 in production. A tag object needs its `id`. On an update the list replaces the video's tags; `[]` removes them. |
 | `programId` | programId | From `listPrograms()`. |
 | `categoryId` | video-category | A termId from `listVideoTerms('video-category')`. |
 | `firstAiredAt` | firstAiredAt | ISO timestamp. |
 | `publishStatus`, `publishedAt` | publishStatus, publishType, publishedAt | `'draft'` (default), `'published'`, or `'scheduled'` with `publishedAt`. |
-| `images` | images | Records from `uploadImage()`. Each image fills one slot, set by `uploadImage(file, { useFor })`: `IMAGE_USE_FOR.cover` (default, the 16:9 cover), `IMAGE_USE_FOR.cleanCover`, or `IMAGE_USE_FOR.social` (the share image in the SEO tab, 1200 × 630). An update replaces only the slots you pass; `[]` removes every image. |
+| `images` | images | Records from `uploadImage()`. Each image fills one slot, set by `uploadImage(file, { useFor })`: `IMAGE_USE_FOR.cover` (default, the 16:9 cover), `IMAGE_USE_FOR.cleanCover`, or `IMAGE_USE_FOR.social` (the share image in the SEO tab, 1200 × 630). An update replaces only the slots you pass; `[]` removes every image. Pass a cover with the social image: a video whose only image is the social one shows no cover on the public site. |
 | `seoTitle`, `seoDescription`, `ogTitle`, `ogDescription` | same names | The SEO tab's text fields. Passed through unchanged. |
 
 ```js
@@ -90,8 +91,8 @@ const { data } = await uploadManager.searchTags('ข่าว');  // [{ id, labe
 ```
 
 `searchTags(q, { limit, nextToken, prevToken })` searches with your upload key, so it returns your
-team's tags plus the shared ones. On a CMS-Two version where upload keys cannot read tags yet, it
-returns the shared tags only.
+team's tags plus the shared ones. Before cms-two !772 and !773 are in production it returns the
+shared tags only.
 
 `start()` resolves as soon as every job's records exist; processing continues on the media
 service. Poll `uploadManager.getVideoById(job.video.id)` (or `myVideo.whenReady()`) until

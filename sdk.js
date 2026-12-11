@@ -287,15 +287,18 @@ export async function uploadVideo({
   return { media, video, ...(warning ? { warning } : {}) };
 }
 
-// The video already exists when this runs, so a failure comes back as a warning instead of failing
-// the upload: retrying is updateVideo(video.id, { images, tags }), never a second file upload.
+// The video already exists when this runs, so a rejected image or tag comes back as a warning
+// instead of failing the upload: retrying is updateVideo(video.id, { images, tags }), never a second
+// file upload. A 401, 403 or 5xx is a key or server problem the caller must see, so it fails the
+// upload, carrying the created video for that same retry.
 async function attachDetails(cms, video, { images, tags }, onStatus) {
   if (!images?.length && !tags?.length) return { video };
   onStatus('attaching-images');
   try {
     return { video: await updateVideo(cms, video.id, { images, tags }) };
-  } catch (warning) {
-    return { video, warning };
+  } catch (e) {
+    if (e.status === 401 || e.status === 403 || e.status >= 500) throw Object.assign(e, { video });
+    return { video, warning: e };
   }
 }
 
@@ -446,7 +449,7 @@ async function authedWrite(cms, method, path, makeBody) {
     const hint = (res.status === 401 || res.status === 403)
       ? ' — check your CMS-Two upload key (cms.accessId / cms.secret).'
       : '';
-    throw sdkError('cms', 'CMS-Two ' + method + ' ' + path + ' failed: ' + detail + hint);
+    throw Object.assign(sdkError('cms', 'CMS-Two ' + method + ' ' + path + ' failed: ' + detail + hint), { status: res.status });
   }
   return json;
 }
@@ -635,9 +638,10 @@ function assertPublishable({ publishStatus, publishedAt } = {}) {
 }
 
 // Checked before the upload: otherwise a bad value only surfaces in the update after the create.
+// A tag object without an id would be dropped, and on an update an empty list clears every tag.
 function assertTags(tags) {
-  if (tags !== undefined && !Array.isArray(tags)) {
-    throw sdkError('cms', "tags must be an array of labels or searchTags() results, e.g. ['ข่าว'].");
+  if (tags !== undefined && (!Array.isArray(tags) || tags.some((t) => typeof t !== 'string' && !t?.id))) {
+    throw sdkError('cms', "tags must be an array of labels or searchTags() results (objects with an id), e.g. ['ข่าว'].");
   }
 }
 

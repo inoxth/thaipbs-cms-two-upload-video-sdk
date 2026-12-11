@@ -154,7 +154,7 @@ player.src = video.mediaVideo.embeddedUrl;</code></pre>
             <tr><td><code>onUploadProgress</code></td><td>function</td><td><code>(job, progress)</code> — a job's upload progressed. <code>progress = { percent }</code>.</td></tr>
             <tr><td><code>onUploadCompleted</code></td><td>function</td><td><code>(job)</code> — a job's Thai PBS Video CMS records now exist (<code>job.media</code>, <code>job.video</code>).</td></tr>
             <tr><td><code>onUploadFailed</code></td><td>function</td><td><code>(job, error)</code> — a job failed; the queue continues with the next one.</td></tr>
-            <tr><td><code>onUploadWarning</code></td><td>function</td><td><code>(job, error)</code> — the video was created but its <code>images</code> / <code>tags</code> were not saved. The job stays <code>completed</code> with <code>job.error</code> set; retry with <code>updateVideo(job.video.id, { images: job.images, tags: job.tags })</code>, which never uploads the file again. Fires after <code>onUploadCompleted</code>.</td></tr>
+            <tr><td><code>onUploadWarning</code></td><td>function</td><td><code>(job, error)</code> — the CMS rejected the video's <code>images</code> / <code>tags</code> (a 401, 403 or 5xx fails the job instead, with <code>job.video</code> set). The job stays <code>completed</code> with <code>job.error</code> set; retry with <code>updateVideo(job.video.id, { images: job.images, tags: job.tags })</code>, which never uploads the file again. Fires after <code>onUploadCompleted</code>.</td></tr>
             <tr><td><code>onVideosCreated</code></td><td>function</td><td><code>(videoIds)</code> — fired once after <code>start()</code> drains the queue, with every created Thai PBS Video CMS video id.</td></tr>
             <tr><td><code>onStatus</code></td><td>function</td><td><code>(job, phase)</code> — phase is <code>'uploading' | 'creating-media' | 'creating-video' | 'attaching-images'</code> (the last one also saves tags).</td></tr>
           </tbody>
@@ -227,7 +227,7 @@ const ok = jobs.filter((j) =&gt; j.status === 'completed');</code></pre>
           <tbody>
             <tr><td><code>.onProgress(fn)</code></td><td>Register a <code>(percent) =&gt; void</code> callback. Chainable.</td></tr>
             <tr><td><code>.onStatus(fn)</code></td><td>Register a <code>(phase) =&gt; void</code> callback. Chainable.</td></tr>
-            <tr><td><code>await handle</code></td><td>Resolves to <code>{ media, video }</code> once the records exist, plus <code>warning</code> (an Error) when the video was created but its images / tags were not saved.</td></tr>
+            <tr><td><code>await handle</code></td><td>Resolves to <code>{ media, video }</code> once the records exist, plus <code>warning</code> (an Error) when the video was created but the CMS rejected its images / tags. A 401, 403 or 5xx rejects instead, with <code>error.video</code> set.</td></tr>
             <tr><td><code>.whenReady({ intervalMs, timeoutMs })</code></td><td>Polls until the video is playable; resolves with the Thai PBS Video CMS video (<code>embeddedUrl</code> under <code>video.mediaVideo</code>). Default interval 5000ms. Rejects if processing fails, on a 4xx answer (408 and 429 are retried), after three failed reads in a row, or after <code>timeoutMs</code> (default 2 hours); call it again to keep waiting.</td></tr>
           </tbody>
         </table>

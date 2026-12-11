@@ -328,7 +328,7 @@ const checks = {
   async 'a failed details update keeps the job completed, sets job.error and fires onUploadWarning once'() {
     bytearkUploads('bk-1');
     bytearkUploadCount = 0;
-    fakeCms({ ...createRoutes, ...updateRoutes(() => [500, { message: 'term save failed' }]) });
+    fakeCms({ ...createRoutes, ...updateRoutes(() => [422, { message: 'term save failed' }]) });
     const seen = [];
     const sdk = newSdk({
       onUploadCompleted: (job) => seen.push('completed:' + Boolean(job.error)),
@@ -348,10 +348,27 @@ const checks = {
 
   async 'upload() resolves with the warning instead of rejecting'() {
     bytearkUploads('bk-1');
-    fakeCms({ ...createRoutes, ...updateRoutes(() => [500, { message: 'down' }]) });
+    fakeCms({ ...createRoutes, ...updateRoutes(() => [422, { message: 'bad image' }]) });
     const { video, warning } = await newSdk().upload(file(), { images: [COVER] });
     assert.equal(video.id, 'media-1');
-    assert.match(warning.message, /down/);
+    assert.match(warning.message, /bad image/);
+  },
+
+  async 'a 401, 403 or 5xx on the details update fails the upload and carries the created video'() {
+    for (const status of [401, 403, 500]) {
+      bytearkUploads('bk-1');
+      fakeCms({ ...createRoutes, ...updateRoutes(() => [status, { message: 'no ' + status }]) });
+      await assert.rejects(newSdk().upload(file(), { tags: ['x'] }), (e) => e.status === status && e.video.id === 'media-1');
+    }
+    bytearkUploads('bk-1');
+    fakeCms({ ...createRoutes, ...updateRoutes(() => [503, { message: 'down' }]) });
+    const seen = [];
+    const sdk = newSdk({ onUploadFailed: () => seen.push('failed'), onUploadWarning: () => seen.push('warning') });
+    sdk.addUploadJobs([{ file: file(), images: [COVER] }]);
+    const [job] = await sdk.start();
+    assert.equal(job.status, 'failed');
+    assert.equal(job.video.id, 'media-1');
+    assert.deepEqual(seen, ['failed']);
   },
 
   async 'searchTags sends the token, the tag taxonomy from the spec, and slims the answer'() {
@@ -372,6 +389,7 @@ const checks = {
     await assert.rejects(sdk.upload(file(), { tags: 'ข่าว,sport' }), /tags must be an array/);
     await assert.rejects(sdk.updateVideo('v1', { tags: 'ข่าว' }), /tags must be an array/);
     assert.throws(() => sdk.addUploadJobs([{ file: file(), tags: 'ข่าว' }]), /tags must be an array/);
+    await assert.rejects(sdk.updateVideo('v1', { tags: [{ label: 'x' }] }), /objects with an id/);
     assert.equal(calls.length, 0);
   },
 };

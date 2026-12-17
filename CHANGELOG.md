@@ -3,6 +3,64 @@
 Each version is a tag on GitHub (`v1.0.1`, …) and matches `SDK_VERSION` in `sdk.js`. Copy `sdk.js`
 from the tag you want.
 
+## 1.1.0
+
+> **Requires a CMS-Two server update (cms-two !773, and !772 for team tags) in production before
+> release.**
+
+More video metadata. Calls written for 1.0 still run: `description` on a create still means the
+short text, and publish options are unchanged. Read "Behaviour changes" before upgrading.
+
+- `shortDescription` and `longDescription`, on create and `updateVideo()`. They map to the CMS
+  `tagline` and `description`. `description` on create is now the legacy name for
+  `shortDescription`.
+- `tags`, on create and `updateVideo()`: labels or `searchTags()` results. A label with no tag yet
+  creates one. The tag field's name is read from the CMS field spec. On an update the list replaces
+  the video's tags.
+- `searchTags(q, { limit, nextToken, prevToken })`: search tags by label with the upload key.
+- `uploadImage(file, { useFor })` and `IMAGE_USE_FOR`: choose the cover (default), the clean cover
+  or the social-share image. `updateVideo({ images })` now replaces only the slots you pass, so
+  setting the social image keeps the cover; `images: []` still removes every image.
+- If the video is created but saving its images or tags fails, the upload no longer counts as
+  failed: the job stays `completed`, `job.error` is set, and the new `onUploadWarning(job, error)`
+  callback fires. `upload()` resolves with `warning`. Retrying is an `updateVideo()` call, so the
+  file is never uploaded twice.
+- Documented the SEO text fields that already pass through: `seoTitle`, `seoDescription`,
+  `ogTitle`, `ogDescription`.
+- Demo page: short and long description, tags with a tag search, social image, SEO fields.
+
+### Behaviour changes
+
+- A failed images or tags save after the create no longer fails the upload. In 1.0 the job became
+  `failed`, `onUploadFailed` fired, the video id was left out of `onVideosCreated`, and `upload()`
+  rejected. Now the job is `completed` with `job.error` set, `onUploadCompleted` and then
+  `onUploadWarning` fire, the id is in `onVideosCreated`, and `upload()` resolves with `warning`.
+  Code that only listens to `onUploadFailed` will not hear about it.
+  A 401, 403 or 5xx on that save is not a warning: the upload fails as in 1.0, and the error
+  carries `error.video` so you can retry with `updateVideo()` instead of uploading again.
+- `updateVideo({ images })` replaces only the slots you pass (matched by `useFor`) and keeps the
+  others; `images: []` still removes them all. 1.0 replaced the whole list and set every image to
+  the cover slot, which removed a clean cover or social image set in the CMS. An image passed with
+  its own `useFor` now keeps it.
+- `description` is the short text on create (as in 1.0) but the long text on `updateVideo()`,
+  where it is the CMS field itself. Use `shortDescription` and `longDescription` to say which.
+- `tags` must be an array of labels or `searchTags()` results. Anything else, a tag object without
+  an `id` included, throws before any request; it used to be dropped, and on an update that sent
+  an empty list and removed every tag.
+- A tag created from a label is shared with every team (it shows in every team's tag picker), and
+  labels are case-sensitive: "News" and "news" become two tags. Use `searchTags()` first to reuse
+  an existing tag.
+- Setting only the social image on a video with no cover hides the automatic cover on the public
+  site: the CMS falls back to the media or programme cover only when a video has no images at all.
+  Pass a cover with it.
+
+### Needs on the CMS-Two side
+
+- `tags` given as labels: cms-two !773.
+- `searchTags()` returning your team's tags: cms-two !772 and !773.
+  Before that it returns the shared tags only.
+- Everything else: any CMS-Two that 1.0 works with.
+
 ## 1.0.1
 
 Fixes. The calls and their options are unchanged, but some now reject where 1.0 resolved (see

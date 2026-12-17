@@ -11,7 +11,7 @@ registerHooks({
     ? { shortCircuit: true, url: 'data:text/javascript,export class VideoUploadManager { constructor(o) { return globalThis.fakeUploadManager(o); } }' }
     : next(specifier, context)),
 });
-const { CmsTwoSdk, SDK_VERSION } = await import('../sdk.js');
+const { CmsTwoSdk, SDK_VERSION, IMAGE_USE_FOR } = await import('../sdk.js');
 
 const SECRET = 'test-secret';
 const TOKEN = 'access-token-1';
@@ -37,23 +37,35 @@ function fakeCms(routes) {
 }
 
 // ByteArk stand-in that "uploads" instantly and reports this key.
+let bytearkUploadCount = 0;
 const bytearkUploads = (key) => (globalThis.fakeUploadManager = (o) => ({
   addUploadJobs: async () => {},
-  start: async () => o.onUploadCompleted({ uploadId: key }),
+  start: async () => { bytearkUploadCount++; o.onUploadCompleted({ uploadId: key }); },
 }));
 
-const newSdk = () => new CmsTwoSdk({
+const newSdk = (callbacks = {}) => new CmsTwoSdk({
   byteark: { formId: 'f', formSecret: 's', projectKey: 'p' },
   cms: { baseUrl: 'https://cms.test/', accessId: 'acc-1', secret: SECRET },
+  ...callbacks,
 });
 const file = (name = 'clip.mp4', type = 'video/mp4') => new File(['x'], name, { type });
 
 const MEDIA = { id: 'media-1', key: 'bk-1', filename: 'clip.mp4', mediaVideoStatus: 'pending', mp4MediaStatus: 'unknown', durationSeconds: 0 };
+// The tag field's request name is deliberately not the default 'tagIds': the SDK must read it from the spec.
 const SPEC = { data: [{ type: 'video', settings: [
-  { type: 'term', key: 'tag', reqBodyFieldName: 'tagIds', resBodyFieldName: 'tags', taxonomyId: 'tax-tag' },
+  { type: 'term', key: 'tag', reqBodyFieldName: 'tagRefs', resBodyFieldName: 'tags', taxonomyId: 'tax-tag' },
   { type: 'term', key: 'video-category', reqBodyFieldName: 'video-category', resBodyFieldName: 'video-category', taxonomyId: 'tax-cat' },
 ] }] };
-const DRAFT = { id: 'media-1', title: 'Old', tagline: 'old short', publishStatus: 'draft', images: [], terms: { tags: [{ id: 'tag-1', label: 'news' }] }, mediaVideo: { mediaVideoStatus: 'processing' } };
+const COVER = { id: 'img-cover', type: 'image', useFor: 'display' };
+const DRAFT = {
+  id: 'media-1', title: 'Old', tagline: 'old short', description: '<p>old long</p>', publishStatus: 'draft', images: [COVER],
+  terms: { tags: [{ id: 'tag-1', label: 'news' }], 'video-category': { id: 'cat-1' } }, mediaVideo: { mediaVideoStatus: 'processing' },
+};
+const updateRoutes = (put = (b) => [200, b]) => ({
+  'GET /videos/media-1': () => [200, DRAFT],
+  'GET /settings/custom-fields': () => [200, SPEC],
+  'PUT /videos/media-1': put,
+});
 const createRoutes = {
   'POST /media/files': () => [200, { videos: [MEDIA] }],
   'POST /videos': (b) => [200, { videos: [{ ...b.videos[0], id: 'media-1' }] }],
@@ -112,13 +124,14 @@ const checks = {
       'PUT /videos/v1': (b) => [200, b],
     });
     await newSdk().updateVideo('v1', { title: 'New', tagline: '' });
+    assert.deepEqual(calls.find((c) => c.method === 'PUT').body.images, [COVER]);
     const put = calls.find((c) => c.method === 'PUT');
     assert.equal(calls.find((c) => c.path === '/videos/v1' && c.method === 'GET').headers['x-upload-token'], TOKEN);
     assert.equal(put.headers['x-upload-token'], TOKEN);
     assert.equal(put.body.title, 'New');
     assert.equal(put.body.tagline, null);
     assert.equal(put.body.publishStatus, 'draft');
-    assert.deepEqual(put.body.termIds, { tagIds: [{ value: 'tag-1', isCreated: true }] });
+    assert.deepEqual(put.body.termIds, { tagRefs: [{ value: 'tag-1', isCreated: true }], 'video-category': { value: 'cat-1', isCreated: true } });
   },
 
   async 'updateVideo stops before the PUT when the field spec cannot be read'() {
@@ -129,12 +142,7 @@ const checks = {
 
   async 'images attach with an update right after the create'() {
     bytearkUploads('bk-1');
-    const calls = fakeCms({
-      ...createRoutes,
-      'GET /videos/media-1': () => [200, DRAFT],
-      'GET /settings/custom-fields': () => [200, SPEC],
-      'PUT /videos/media-1': (b) => [200, b],
-    });
+    const calls = fakeCms({ ...createRoutes, ...updateRoutes() });
     const sdk = newSdk();
     sdk.addUploadJobs([{ file: file(), images: [{ id: 'img-1', type: 'image' }] }]);
     const [job] = await sdk.start();
@@ -251,6 +259,138 @@ const checks = {
     fakeCms({ ...createRoutes, 'GET /videos/media-1': () => { reads++; throw new TypeError('fetch failed'); } });
     await assert.rejects(newSdk().upload(file()).whenReady({ intervalMs: 1 }), { source: 'cms', message: /could not be reached: fetch failed/ });
     assert.equal(reads, 3);
+  },
+
+  async 'create maps shortDescription/longDescription and passes SEO fields through'() {
+    bytearkUploads('bk-1');
+    const calls = fakeCms(createRoutes);
+    const sdk = newSdk();
+    const seo = { seoTitle: 'st', seoDescription: 'sd', ogTitle: 'ot', ogDescription: 'od' };
+    sdk.addUploadJobs([
+      { file: file(), shortDescription: 'short', longDescription: '<p>long</p>', ...seo },
+      { file: file(), description: 'legacy short' },
+    ]);
+    await sdk.start();
+    const [a, b] = calls.filter((c) => c.method === 'POST' && c.path === '/videos').map((c) => c.body.videos[0].metaInfo);
+    assert.deepEqual({ tagline: a.tagline, description: a.description, ...Object.fromEntries(Object.keys(seo).map((k) => [k, a[k]])) },
+      { tagline: 'short', description: '<p>long</p>', ...seo });
+    assert.equal(a.shortDescription, undefined);
+    assert.equal(b.tagline, 'legacy short');
+    assert.equal(b.description, undefined);
+  },
+
+  async 'tags on create go in the follow-up update as labels, under the spec request name'() {
+    bytearkUploads('bk-1');
+    const calls = fakeCms({ ...createRoutes, ...updateRoutes() });
+    const sdk = newSdk();
+    sdk.addUploadJobs([{ file: file(), tags: ['ข่าว', ' sport ', ''] }]);
+    const [job] = await sdk.start();
+    assert.equal(job.status, 'completed');
+    assert.equal(calls.find((c) => c.method === 'POST' && c.path === '/videos').body.videos[0].metaInfo.tags, undefined);
+    const put = calls.find((c) => c.method === 'PUT');
+    assert.deepEqual(put.body.termIds.tagRefs, [{ value: 'ข่าว', isCreated: false }, { value: 'sport', isCreated: false }]);
+    assert.deepEqual(put.body.termIds['video-category'], { value: 'cat-1', isCreated: true });
+    assert.equal(put.body.termIds.tags, undefined);
+  },
+
+  async 'updateVideo maps the new names, takes tag objects by id, keeps the cover when the social image is set'() {
+    const calls = fakeCms(updateRoutes());
+    const social = { id: 'img-og', type: 'image', useFor: IMAGE_USE_FOR.social };
+    await newSdk().updateVideo('media-1', { shortDescription: 's', longDescription: '<p>l</p>', ogTitle: 'ot', tags: [{ id: 'tag-9', label: 'x' }, 'new'], images: [social] });
+    const { body } = calls.find((c) => c.method === 'PUT');
+    assert.deepEqual([body.tagline, body.description, body.ogTitle], ['s', '<p>l</p>', 'ot']);
+    assert.equal(body.shortDescription, undefined);
+    assert.deepEqual(body.termIds.tagRefs, [{ value: 'tag-9', isCreated: true }, { value: 'new', isCreated: false }]);
+    assert.deepEqual(body.images.map((i) => [i.id, i.useFor]), [['img-cover', 'display'], ['img-og', 'opengraph-image']]);
+  },
+
+  async 'updateVideo with images: [] clears them, with tags: [] clears the tags only'() {
+    const calls = fakeCms(updateRoutes());
+    await newSdk().updateVideo('media-1', { images: [], tags: [] });
+    const { body } = calls.find((c) => c.method === 'PUT');
+    assert.deepEqual(body.images, []);
+    assert.deepEqual(body.termIds.tagRefs, []);
+    assert.deepEqual(body.termIds['video-category'], { value: 'cat-1', isCreated: true });
+  },
+
+  async 'uploadImage sends a multipart image and tags the record with its useFor'() {
+    const calls = fakeCms({ 'POST /media/files': () => [201, { id: 'img-2', key: 'k' }] });
+    const sdk = newSdk();
+    assert.equal((await sdk.uploadImage(file('a.png', 'image/png'))).useFor, 'display');
+    const og = await sdk.uploadImage(file('b.png', 'image/png'), { useFor: IMAGE_USE_FOR.social });
+    assert.equal(og.useFor, 'opengraph-image');
+    const form = calls.at(-1).body;
+    assert.ok(form instanceof FormData);
+    assert.deepEqual([form.get('type'), form.get('teamId'), form.get('file').name], ['image', TEAM, 'b.png']);
+    assert.equal(calls.at(-1).headers['x-upload-token'], TOKEN);
+  },
+
+  async 'a failed details update keeps the job completed, sets job.error and fires onUploadWarning once'() {
+    bytearkUploads('bk-1');
+    bytearkUploadCount = 0;
+    fakeCms({ ...createRoutes, ...updateRoutes(() => [422, { message: 'term save failed' }]) });
+    const seen = [];
+    const sdk = newSdk({
+      onUploadCompleted: (job) => seen.push('completed:' + Boolean(job.error)),
+      onUploadWarning: (job, e) => seen.push('warning:' + e.message.includes('term save failed')),
+      onUploadFailed: () => seen.push('failed'),
+    });
+    sdk.addUploadJobs([{ file: file(), tags: ['x'] }]);
+    const [job] = await sdk.start();
+    assert.equal(job.status, 'completed');
+    assert.equal(job.video.id, 'media-1');
+    assert.match(job.error.message, /term save failed/);
+    assert.deepEqual(seen, ['completed:true', 'warning:true']);
+    assert.equal(bytearkUploadCount, 1);
+    assert.equal((await sdk.start()).length, 1);
+    assert.equal(bytearkUploadCount, 1);
+  },
+
+  async 'upload() resolves with the warning instead of rejecting'() {
+    bytearkUploads('bk-1');
+    fakeCms({ ...createRoutes, ...updateRoutes(() => [422, { message: 'bad image' }]) });
+    const { video, warning } = await newSdk().upload(file(), { images: [COVER] });
+    assert.equal(video.id, 'media-1');
+    assert.match(warning.message, /bad image/);
+  },
+
+  async 'a 401, 403 or 5xx on the details update fails the upload and carries the created video'() {
+    for (const status of [401, 403, 500]) {
+      bytearkUploads('bk-1');
+      fakeCms({ ...createRoutes, ...updateRoutes(() => [status, { message: 'no ' + status }]) });
+      await assert.rejects(newSdk().upload(file(), { tags: ['x'] }), (e) => e.status === status && e.video.id === 'media-1');
+    }
+    bytearkUploads('bk-1');
+    fakeCms({ ...createRoutes, ...updateRoutes(() => [503, { message: 'down' }]) });
+    const seen = [];
+    const sdk = newSdk({ onUploadFailed: () => seen.push('failed'), onUploadWarning: () => seen.push('warning') });
+    sdk.addUploadJobs([{ file: file(), images: [COVER] }]);
+    const [job] = await sdk.start();
+    assert.equal(job.status, 'failed');
+    assert.equal(job.video.id, 'media-1');
+    assert.deepEqual(seen, ['failed']);
+  },
+
+  async 'searchTags sends the token, the tag taxonomy from the spec, and slims the answer'() {
+    const calls = fakeCms({
+      'GET /settings/custom-fields': () => [200, SPEC],
+      'GET /terms/search': () => [200, { data: [{ id: 't1', label: 'ข่าว', slugCode: 'news', images: [], taxonomy: {} }], nextToken: 'n1', hasNextPage: true, hasPrevPage: false }],
+    });
+    const res = await newSdk().searchTags(' ข่าว ', { limit: 5, nextToken: 'n0' });
+    const req = calls.find((c) => c.path === '/terms/search');
+    assert.equal(req.headers['x-upload-token'], TOKEN);
+    assert.deepEqual(Object.fromEntries(req.query), { taxonomyId: 'tax-tag', limit: '5', q: 'ข่าว', nextToken: 'n0' });
+    assert.deepEqual(res, { data: [{ id: 't1', slugCode: 'news', label: 'ข่าว' }], nextToken: 'n1', hasNextPage: true, hasPrevPage: false });
+  },
+
+  async 'tags that are not an array fail with a clear error before any request'() {
+    const calls = fakeCms({});
+    const sdk = newSdk();
+    await assert.rejects(sdk.upload(file(), { tags: 'ข่าว,sport' }), /tags must be an array/);
+    await assert.rejects(sdk.updateVideo('v1', { tags: 'ข่าว' }), /tags must be an array/);
+    assert.throws(() => sdk.addUploadJobs([{ file: file(), tags: 'ข่าว' }]), /tags must be an array/);
+    await assert.rejects(sdk.updateVideo('v1', { tags: [{ label: 'x' }] }), /objects with an id/);
+    assert.equal(calls.length, 0);
   },
 };
 

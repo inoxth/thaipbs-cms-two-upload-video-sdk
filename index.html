@@ -37,8 +37,6 @@
         <a href="#job">Job</a>
         <div class="nav-group">Low-level functions</div>
         <a href="#lowlevel">uploadVideo() &amp; helpers</a>
-        <div class="nav-group">Try it</div>
-        <a href="#demo">Live demo</a>
       </nav>
     </aside>
 
@@ -54,6 +52,12 @@
         </div>
       </div>
 
+      <div class="tabs view-tabs" role="tablist">
+        <button type="button" role="tab" data-view="play" data-i18n="view.play">Playground</button>
+        <button type="button" role="tab" data-view="docs" data-i18n="view.docs">Docs</button>
+      </div>
+
+      <div id="docsView">
       <!-- ── Overview ───────────────────────────────────────────────────────────── -->
       <section id="overview">
         <p class="lead" data-i18n="app.subtitle">Upload videos into Thai PBS Video CMS from your own app — one class, no dependencies.</p>
@@ -573,221 +577,243 @@ const cms = makeCmsContext(cmsCreds);
 const fresh = await getVideoById(cms, video.id);</code></pre>
       </section>
 
-      <!-- ═══════════════════════════════ LIVE DEMO ═══════════════════════════════ -->
-      <h2 id="demo" class="ref-heading" data-i18n="demo.title">Live demo</h2>
-      <p class="hint" data-i18n="demo.desc">Try the SDK right here — this form runs exactly the code documented above.</p>
+      </div>
 
-      <div class="section-title" data-i18n="demo.codeTitle">Your SDK call — updates as you fill the form below</div>
+      <div id="playView" class="play">
+        <aside class="play-side">
+        <section class="card">
+          <h3><span class="num">1</span> Thai PBS Video CMS</h3>
+          <div class="row">
+            <div><label data-i18n="label.baseUrl">Base URL</label>
+              <select id="cmsBase">
+                <option value="http://localhost:3000" selected>Local dev — http://localhost:3000</option>
+                <option value="https://console-program-new.thaipbsbeta.com">Staging — console-program-new.thaipbsbeta.com</option>
+              </select>
+            </div>
+            <div><label>Access ID</label><input id="accessId" placeholder="akid_…" /></div>
+          </div>
+          <label>Secret <span style="font-weight:400;color:var(--muted)">signs appTokens locally — never sent</span></label>
+          <div class="secret-field">
+            <input id="secret" type="password" placeholder="usk_…" />
+            <button type="button" id="toggleSecret" class="eye" aria-label="Show secret" title="Show / hide">
+              <svg class="i-show" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              <svg class="i-hide" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+            </button>
+          </div>
+          <p class="hint">Your key's <code>accessId</code> + <code>secret</code> (from the Thai PBS team). The SDK signs a short-lived appToken with the secret <em>locally</em> and exchanges it for a 5-minute token — the raw secret never crosses the network.</p>
+        </section>
+        <section class="card">
+          <h3><span class="num">2</span> <span data-i18n="card1.title">Upload credentials</span></h3>
+          <div class="row">
+            <div><label>Form ID</label><input id="formId" placeholder="form id" /></div>
+            <div><label>Form Secret</label><input id="formSecret" placeholder="form secret" /></div>
+          </div>
+          <div class="row">
+            <div><label>Project Key</label><input id="projectKey" placeholder="project key" /></div>
+          </div>
+          <p class="hint" data-i18n="card1.hint">Only for video uploads.</p>
+        </section>
+        <section class="card">
+          <h3><span class="num">3</span> <span data-i18n="podcast.title">Podcast upload credentials</span></h3>
+          <div class="row">
+            <div><label>Podcast Form ID</label><input id="audioFormId" placeholder="form id" /></div>
+            <div><label>Podcast Form Secret</label><input id="audioFormSecret" placeholder="form secret" /></div>
+            <div><label>Podcast Project Key</label><input id="audioProjectKey" placeholder="project key" /></div>
+          </div>
+          <p class="hint" data-i18n="podcast.hint">Only for audio uploads: the podcast ByteArk project's form.</p>
+        </section>
+        </aside>
+
+        <div class="play-main">
+          <div class="tabs task-tabs" role="tablist">
+            <button type="button" role="tab" data-task="video" data-i18n="task.video">Upload video</button>
+            <button type="button" role="tab" data-task="audio" data-i18n="task.audio">Upload audio</button>
+            <button type="button" role="tab" data-task="update" data-i18n="task.update">Update video</button>
+            <button type="button" role="tab" data-task="browse" data-i18n="task.browse">Browse</button>
+          </div>
+
+        <section class="card" id="detailsCard">
+          <h3><span data-i18n="card3.title">Video details</span></h3>
+          <label><span data-i18n="label.program">Program</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.program">(optional — links the video to a program)</span></label>
+          <div class="row" style="align-items:flex-end">
+            <div style="flex:1 1 100%"><select id="program"><option value="" data-i18n="opt.none">— none —</option></select></div>
+            <button type="button" id="loadPrograms" class="btn-ghost" data-i18n="btn.loadPrograms">Load programs</button>
+          </div>
+          <label><span data-i18n="label.category">Category</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.category">(optional — the video-category termId)</span></label>
+          <select id="category"><option value="" data-i18n="opt.none">— none —</option></select>
+          <label data-i18n="label.title">Title</label><input id="title" placeholder="video title" />
+          <label data-i18n="label.shortDescription">Short description</label><input id="shortDescription" placeholder="one or two lines" />
+          <label><span data-i18n="label.longDescription">Long description</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.longDescription">(optional — HTML, as the CMS editor stores it)</span></label>
+          <textarea id="longDescription" rows="3" placeholder="&lt;p&gt;…&lt;/p&gt;"></textarea>
+          <label><span data-i18n="label.tags">Tags</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.tags">(optional — comma-separated labels; a new label becomes a new tag)</span></label>
+          <input id="tags" placeholder="ข่าว, sport" />
+          <div class="row" style="align-items:flex-end">
+            <div>
+              <label data-i18n="label.firstAiredAt">First aired at</label>
+              <input id="firstAiredAt" type="datetime-local" />
+            </div>
+            <div style="flex:1 1 160px">
+              <label data-i18n="label.publishStatus">Publish status</label>
+              <select id="publishStatus">
+                <option value="" data-i18n="opt.serverDefault">— default (draft) —</option>
+                <option value="draft">draft</option>
+                <option value="published">published</option>
+                <option value="scheduled">scheduled</option>
+              </select>
+            </div>
+          </div>
+          <div id="publishAtWrap" hidden>
+            <label><span data-i18n="label.publishedAt">Publish at</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.publishedAt">(required for scheduled — when it goes live)</span></label>
+            <input id="publishedAt" type="datetime-local" />
+          </div>
+          <label><span data-i18n="label.coverImage">Cover image</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.coverImage">(optional — uploaded to the media library, then attached)</span></label>
+          <input id="image" type="file" accept="image/*" />
+          <label><span data-i18n="label.socialImage">Social image</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.socialImage">(optional — the share image in the CMS SEO tab, 1200 × 630)</span></label>
+          <input id="socialImage" type="file" accept="image/*" />
+          <details class="seo">
+            <summary data-i18n="label.seo">SEO text (optional)</summary>
+            <div class="row">
+              <div><label>seoTitle</label><input id="seoTitle" /></div>
+              <div><label>seoDescription</label><input id="seoDescription" /></div>
+            </div>
+            <div class="row">
+              <div><label>ogTitle</label><input id="ogTitle" /></div>
+              <div><label>ogDescription</label><input id="ogDescription" /></div>
+            </div>
+          </details>
+        </section>
+
+          <div data-panel="video">
+            <section class="card">
+            <label data-i18n="label.file">Video file</label><input id="file" type="file" accept="video/*" />
+            <p class="hint" data-i18n="hint.video">One click: uploads the file → registers the media in Thai PBS Video CMS → creates the video record.</p>
+            </section>
+          <label class="toggle">
+            <input type="checkbox" id="auto" checked />
+            <span data-i18n="toggle.autoRefresh">Auto-refresh the preview to the Thai PBS Video CMS player once the video is ready</span>
+          </label>
+          <button id="go" class="btn-primary" data-i18n="btn.upload">Upload video</button>
+
+          <progress id="bar" value="0" max="100" hidden></progress>
+          <div><span id="status"></span></div>
+
+          <div class="preview-head">
+            <span class="section-title" data-i18n="section.preview">Preview</span>
+            <button type="button" id="refresh" class="btn-ghost" data-i18n="btn.refresh" disabled>Refresh player</button>
+          </div>
+          <div class="frame">
+            <iframe id="previewFrame" allow="autoplay; fullscreen" allowfullscreen style="display:none"></iframe>
+            <div id="previewEmpty" class="empty" data-i18n="preview.empty">No video yet — upload one to preview</div>
+          </div>
+          <p class="hint" data-i18n="hint.preview">The Thai PBS Video CMS player appears here once the video is ready.</p>
+
+            <div class="section-title" data-i18n="demo.codeTitle">Your SDK call — updates as you fill the form</div>
 <pre class="code" data-lang="javascript" id="liveCode"><code></code></pre>
-
-      <section class="card">
-        <h3><span class="num">1</span> Thai PBS Video CMS</h3>
-        <div class="row">
-          <div><label data-i18n="label.baseUrl">Base URL</label>
-            <select id="cmsBase">
-              <option value="http://localhost:3000" selected>Local dev — http://localhost:3000</option>
-              <option value="https://console-program-new.thaipbsbeta.com">Staging — console-program-new.thaipbsbeta.com</option>
-            </select>
           </div>
-          <div><label>Access ID</label><input id="accessId" placeholder="akid_…" /></div>
-        </div>
-        <label>Secret <span style="font-weight:400;color:var(--muted)">signs appTokens locally — never sent</span></label>
-        <div class="secret-field">
-          <input id="secret" type="password" placeholder="usk_…" />
-          <button type="button" id="toggleSecret" class="eye" aria-label="Show secret" title="Show / hide">
-            <svg class="i-show" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-            <svg class="i-hide" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
-          </button>
-        </div>
-        <p class="hint">Your key's <code>accessId</code> + <code>secret</code> (from the Thai PBS team). The SDK signs a short-lived appToken with the secret <em>locally</em> and exchanges it for a 5-minute token — the raw secret never crosses the network.</p>
-      </section>
 
-      <section class="card">
-        <h3><span class="num">2</span> <span data-i18n="card1.title">Upload credentials</span></h3>
-        <div class="row">
-          <div><label>Form ID</label><input id="formId" placeholder="form id" /></div>
-          <div><label>Form Secret</label><input id="formSecret" placeholder="form secret" /></div>
-        </div>
-        <div class="row">
-          <div><label>Project Key</label><input id="projectKey" placeholder="project key" /></div>
-        </div>
-      </section>
-
-      <section class="card">
-        <h3><span class="num">3</span> <span data-i18n="card3.title">Video details</span></h3>
-        <label><span data-i18n="label.program">Program</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.program">(optional — links the video to a program)</span></label>
-        <div class="row" style="align-items:flex-end">
-          <div style="flex:1 1 100%"><select id="program"><option value="" data-i18n="opt.none">— none —</option></select></div>
-          <button type="button" id="loadPrograms" class="btn-ghost" data-i18n="btn.loadPrograms">Load programs</button>
-        </div>
-        <label><span data-i18n="label.category">Category</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.category">(optional — the video-category termId)</span></label>
-        <select id="category"><option value="" data-i18n="opt.none">— none —</option></select>
-        <label data-i18n="label.title">Title</label><input id="title" placeholder="video title" />
-        <label data-i18n="label.shortDescription">Short description</label><input id="shortDescription" placeholder="one or two lines" />
-        <label><span data-i18n="label.longDescription">Long description</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.longDescription">(optional — HTML, as the CMS editor stores it)</span></label>
-        <textarea id="longDescription" rows="3" placeholder="&lt;p&gt;…&lt;/p&gt;"></textarea>
-        <label><span data-i18n="label.tags">Tags</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.tags">(optional — comma-separated labels; a new label becomes a new tag)</span></label>
-        <input id="tags" placeholder="ข่าว, sport" />
-        <div class="row" style="align-items:flex-end">
-          <div>
-            <label data-i18n="label.firstAiredAt">First aired at</label>
-            <input id="firstAiredAt" type="datetime-local" />
+          <div data-panel="audio" hidden>
+            <section class="card">
+              <h3><span data-i18n="audio.title">Upload audio</span></h3>
+              <p class="hint" data-i18n="audio.desc">Uploads to the podcast ByteArk project, creates the audio record, and stores an MP3/M4A copy for the podcast RSS feed. Uses the CMS key (1), the podcast form (3) and the details above.</p>
+            <label data-i18n="label.audioFile">Audio file</label><input id="audioFile" type="file" accept="audio/*,.mp3,.m4a" />
+            <button type="button" id="uploadAudioBtn" class="btn-primary" style="margin-top:12px" data-i18n="btn.uploadAudio">Upload audio</button>
+            <progress id="audioBar" value="0" max="100" hidden></progress>
+            <div><span id="audioStatus" class="status"></span></div>
+            </section>
           </div>
-          <div style="flex:1 1 160px">
-            <label data-i18n="label.publishStatus">Publish status</label>
-            <select id="publishStatus">
-              <option value="" data-i18n="opt.serverDefault">— default (draft) —</option>
-              <option value="draft">draft</option>
-              <option value="published">published</option>
-              <option value="scheduled">scheduled</option>
-            </select>
+
+          <div data-panel="update" hidden>
+        <!-- ── Update video demo — runs uploadManager.updateVideo(id, { title, programId, categoryId }) ── -->
+        <section class="card">
+          <h3>Update video</h3>
+          <p class="hint">Change a video's title, program and/or category — uses the same credentials above. Only the fields you fill are changed (the SDK fetches the video and PUTs it back).</p>
+          <label>Video ID</label><input id="updVideoId" placeholder="video id (e.g. 6a55c6ae…)" />
+          <label>New title <span style="font-weight:400;color:var(--muted)">(leave blank to keep current)</span></label>
+          <input id="updTitle" placeholder="new title" />
+          <label>Short description <span style="font-weight:400;color:var(--muted)">(leave blank to keep current)</span></label>
+          <input id="updShortDescription" />
+          <label>Long description <span style="font-weight:400;color:var(--muted)">(HTML; leave blank to keep current)</span></label>
+          <textarea id="updLongDescription" rows="3"></textarea>
+          <label>Tags <span style="font-weight:400;color:var(--muted)">(comma-separated; replaces the video's tags; leave blank to keep them)</span></label>
+          <input id="updTags" />
+          <label>Program</label>
+          <div class="row" style="align-items:flex-end">
+            <div style="flex:1 1 100%">
+              <select id="updProgram">
+                <option value="__keep__" selected data-i18n="opt.keep">— keep current —</option>
+                <option value="" data-i18n="opt.unlink">— none (unlink) —</option>
+              </select>
+            </div>
+            <button type="button" id="updLoadPrograms" class="btn-ghost" data-i18n="btn.loadPrograms">Load programs</button>
           </div>
+          <label data-i18n="label.category">Category</label>
+          <select id="updCategory">
+            <option value="__keep__" selected data-i18n="opt.keep">— keep current —</option>
+            <option value="" data-i18n="opt.unlink">— none (clear) —</option>
+          </select>
+          <div class="row" style="align-items:flex-end">
+            <div>
+              <label data-i18n="label.firstAiredAt">First aired at</label>
+              <input id="updFirstAiredAt" type="datetime-local" />
+            </div>
+            <div style="flex:1 1 160px">
+              <label data-i18n="label.publishStatus">Publish status</label>
+              <select id="updPublishStatus">
+                <option value="__keep__" selected data-i18n="opt.keep">— keep current —</option>
+                <option value="draft">draft</option>
+                <option value="published">published</option>
+                <option value="scheduled">scheduled</option>
+              </select>
+            </div>
+          </div>
+          <div id="updPublishAtWrap" hidden>
+            <label><span data-i18n="label.publishedAt">Publish at</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.publishedAt">(required for scheduled — when it goes live)</span></label>
+            <input id="updPublishedAt" type="datetime-local" />
+          </div>
+          <label data-i18n="label.coverImage">Cover image</label>
+          <input id="updImage" type="file" accept="image/*" />
+          <label>Social image</label>
+          <input id="updSocialImage" type="file" accept="image/*" />
+          <button type="button" id="updateVideoBtn" class="btn-primary" style="margin-top:12px">Update video</button>
+          <div><span id="updStatus" class="status"></span></div>
+        </section>
+          </div>
+
+          <div data-panel="browse" hidden>
+        <!-- ── List videos demo — runs uploadManager.listVideos() with the credentials above ── -->
+        <section class="card">
+          <h3><span data-i18n="list.title">List videos</span></h3>
+          <p class="hint" data-i18n="list.desc">Fetch the videos in your key's team(s) — uses the same credentials as above.</p>
+          <div class="row" style="align-items:flex-end">
+            <div><label data-i18n="list.search">Search</label><input id="listQuery" placeholder="title…" /></div>
+            <div style="max-width:120px"><label data-i18n="list.limit">Per page</label><input id="listLimit" type="number" min="1" value="20" /></div>
+            <button type="button" id="listVideosBtn" class="btn-ghost" data-i18n="btn.listVideos">List videos</button>
+          </div>
+          <div id="listResult" class="video-list"></div>
+        </section>
+        <!-- ── Term ids demo — listVideoTerms('video-category') ── -->
+        <section class="card">
+          <h3><span data-i18n="terms.title">Category term ids</span></h3>
+          <p class="hint" data-i18n="terms.desc">The termIds of the <code>video-category</code> field. Public endpoint — only the CMS base URL above is used, no credentials.</p>
+          <button type="button" id="loadCategories" class="btn-ghost" data-i18n="btn.loadCategories">List categories</button>
+          <div id="termResult" class="video-list"></div>
+        </section>
+        <!-- ── Tag search demo — searchTags(q) ── -->
+        <section class="card">
+          <h3><span data-i18n="tags.title">Find tags</span></h3>
+          <p class="hint" data-i18n="tags.desc">Searches the tag vocabulary with your key (searchTags). Click a tag to add it to the upload's Tags field.</p>
+          <div class="row" style="align-items:flex-end">
+            <div><label data-i18n="list.search">Search</label><input id="tagQuery" placeholder="ข่าว…" /></div>
+            <button type="button" id="searchTagsBtn" class="btn-ghost" data-i18n="btn.searchTags">Search tags</button>
+          </div>
+          <div id="tagResult" class="video-list"></div>
+        </section>
+          </div>
+
+          <div class="section-title" data-i18n="section.log">Log</div>
+          <pre id="log" data-i18n="log.ready">Ready.</pre>
         </div>
-        <div id="publishAtWrap" hidden>
-          <label><span data-i18n="label.publishedAt">Publish at</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.publishedAt">(required for scheduled — when it goes live)</span></label>
-          <input id="publishedAt" type="datetime-local" />
-        </div>
-        <label><span data-i18n="label.coverImage">Cover image</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.coverImage">(optional — uploaded to the media library, then attached)</span></label>
-        <input id="image" type="file" accept="image/*" />
-        <label><span data-i18n="label.socialImage">Social image</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.socialImage">(optional — the share image in the CMS SEO tab, 1200 × 630)</span></label>
-        <input id="socialImage" type="file" accept="image/*" />
-        <details class="seo">
-          <summary data-i18n="label.seo">SEO text (optional)</summary>
-          <div class="row">
-            <div><label>seoTitle</label><input id="seoTitle" /></div>
-            <div><label>seoDescription</label><input id="seoDescription" /></div>
-          </div>
-          <div class="row">
-            <div><label>ogTitle</label><input id="ogTitle" /></div>
-            <div><label>ogDescription</label><input id="ogDescription" /></div>
-          </div>
-        </details>
-        <label data-i18n="label.file">Video file</label><input id="file" type="file" accept="video/*" />
-        <p class="hint" data-i18n="hint.video">One click: uploads the file → registers the media in Thai PBS Video CMS → creates the video record.</p>
-      </section>
-
-      <label class="toggle">
-        <input type="checkbox" id="auto" checked />
-        <span data-i18n="toggle.autoRefresh">Auto-refresh the preview to the Thai PBS Video CMS player once the video is ready</span>
-      </label>
-      <button id="go" class="btn-primary" data-i18n="btn.upload">Upload video</button>
-
-      <progress id="bar" value="0" max="100" hidden></progress>
-      <div><span id="status"></span></div>
-
-      <div class="preview-head">
-        <span class="section-title" data-i18n="section.preview">Preview</span>
-        <button type="button" id="refresh" class="btn-ghost" data-i18n="btn.refresh" disabled>Refresh player</button>
       </div>
-      <div class="frame">
-        <iframe id="previewFrame" allow="autoplay; fullscreen" allowfullscreen style="display:none"></iframe>
-        <div id="previewEmpty" class="empty" data-i18n="preview.empty">No video yet — upload one to preview</div>
-      </div>
-      <p class="hint" data-i18n="hint.preview">The Thai PBS Video CMS player appears here once the video is ready.</p>
-
-      <div class="section-title" data-i18n="section.log">Log</div>
-      <pre id="log" data-i18n="log.ready">Ready.</pre>
-
-      <!-- ── Audio upload demo — uploadAudio(file, metadata) ── -->
-      <section class="card" style="margin-top:24px">
-        <h3><span data-i18n="audio.title">Upload audio</span></h3>
-        <p class="hint" data-i18n="audio.desc">Uploads to the podcast ByteArk project with its own form credentials, creates the audio record, and stores an MP3/M4A copy for the podcast RSS feed. Uses the CMS key (1) and the Video details (3); the video upload credentials (2) are not needed.</p>
-        <div class="row">
-          <div><label>Podcast Form ID</label><input id="audioFormId" placeholder="form id" /></div>
-          <div><label>Podcast Form Secret</label><input id="audioFormSecret" placeholder="form secret" /></div>
-          <div><label>Podcast Project Key</label><input id="audioProjectKey" placeholder="project key" /></div>
-        </div>
-        <label data-i18n="label.audioFile">Audio file</label><input id="audioFile" type="file" accept="audio/*,.mp3,.m4a" />
-        <button type="button" id="uploadAudioBtn" class="btn-primary" style="margin-top:12px" data-i18n="btn.uploadAudio">Upload audio</button>
-        <progress id="audioBar" value="0" max="100" hidden></progress>
-        <div><span id="audioStatus" class="status"></span></div>
-      </section>
-
-      <!-- ── List videos demo — runs uploadManager.listVideos() with the credentials above ── -->
-      <section class="card" style="margin-top:24px">
-        <h3><span data-i18n="list.title">List videos</span></h3>
-        <p class="hint" data-i18n="list.desc">Fetch the videos in your key's team(s) — uses the same credentials as above.</p>
-        <div class="row" style="align-items:flex-end">
-          <div><label data-i18n="list.search">Search</label><input id="listQuery" placeholder="title…" /></div>
-          <div style="max-width:120px"><label data-i18n="list.limit">Per page</label><input id="listLimit" type="number" min="1" value="20" /></div>
-          <button type="button" id="listVideosBtn" class="btn-ghost" data-i18n="btn.listVideos">List videos</button>
-        </div>
-        <div id="listResult" class="video-list"></div>
-      </section>
-
-      <!-- ── Update video demo — runs uploadManager.updateVideo(id, { title, programId, categoryId }) ── -->
-      <section class="card" style="margin-top:24px">
-        <h3>Update video</h3>
-        <p class="hint">Change a video's title, program and/or category — uses the same credentials above. Only the fields you fill are changed (the SDK fetches the video and PUTs it back).</p>
-        <label>Video ID</label><input id="updVideoId" placeholder="video id (e.g. 6a55c6ae…)" />
-        <label>New title <span style="font-weight:400;color:var(--muted)">(leave blank to keep current)</span></label>
-        <input id="updTitle" placeholder="new title" />
-        <label>Short description <span style="font-weight:400;color:var(--muted)">(leave blank to keep current)</span></label>
-        <input id="updShortDescription" />
-        <label>Long description <span style="font-weight:400;color:var(--muted)">(HTML; leave blank to keep current)</span></label>
-        <textarea id="updLongDescription" rows="3"></textarea>
-        <label>Tags <span style="font-weight:400;color:var(--muted)">(comma-separated; replaces the video's tags; leave blank to keep them)</span></label>
-        <input id="updTags" />
-        <label>Program</label>
-        <div class="row" style="align-items:flex-end">
-          <div style="flex:1 1 100%">
-            <select id="updProgram">
-              <option value="__keep__" selected data-i18n="opt.keep">— keep current —</option>
-              <option value="" data-i18n="opt.unlink">— none (unlink) —</option>
-            </select>
-          </div>
-          <button type="button" id="updLoadPrograms" class="btn-ghost" data-i18n="btn.loadPrograms">Load programs</button>
-        </div>
-        <label data-i18n="label.category">Category</label>
-        <select id="updCategory">
-          <option value="__keep__" selected data-i18n="opt.keep">— keep current —</option>
-          <option value="" data-i18n="opt.unlink">— none (clear) —</option>
-        </select>
-        <div class="row" style="align-items:flex-end">
-          <div>
-            <label data-i18n="label.firstAiredAt">First aired at</label>
-            <input id="updFirstAiredAt" type="datetime-local" />
-          </div>
-          <div style="flex:1 1 160px">
-            <label data-i18n="label.publishStatus">Publish status</label>
-            <select id="updPublishStatus">
-              <option value="__keep__" selected data-i18n="opt.keep">— keep current —</option>
-              <option value="draft">draft</option>
-              <option value="published">published</option>
-              <option value="scheduled">scheduled</option>
-            </select>
-          </div>
-        </div>
-        <div id="updPublishAtWrap" hidden>
-          <label><span data-i18n="label.publishedAt">Publish at</span> <span style="font-weight:400;color:var(--muted)" data-i18n="note.publishedAt">(required for scheduled — when it goes live)</span></label>
-          <input id="updPublishedAt" type="datetime-local" />
-        </div>
-        <label data-i18n="label.coverImage">Cover image</label>
-        <input id="updImage" type="file" accept="image/*" />
-        <label>Social image</label>
-        <input id="updSocialImage" type="file" accept="image/*" />
-        <button type="button" id="updateVideoBtn" class="btn-primary" style="margin-top:12px">Update video</button>
-        <div><span id="updStatus" class="status"></span></div>
-      </section>
-
-      <!-- ── Term ids demo — listVideoTerms('video-category') ── -->
-      <section class="card" style="margin-top:24px">
-        <h3><span data-i18n="terms.title">Category term ids</span></h3>
-        <p class="hint" data-i18n="terms.desc">The termIds of the <code>video-category</code> field. Public endpoint — only the CMS base URL above is used, no credentials.</p>
-        <button type="button" id="loadCategories" class="btn-ghost" data-i18n="btn.loadCategories">List categories</button>
-        <div id="termResult" class="video-list"></div>
-      </section>
-
-      <!-- ── Tag search demo — searchTags(q) ── -->
-      <section class="card" style="margin-top:24px">
-        <h3><span data-i18n="tags.title">Find tags</span></h3>
-        <p class="hint" data-i18n="tags.desc">Searches the tag vocabulary with your key (searchTags). Click a tag to add it to the upload's Tags field.</p>
-        <div class="row" style="align-items:flex-end">
-          <div><label data-i18n="list.search">Search</label><input id="tagQuery" placeholder="ข่าว…" /></div>
-          <button type="button" id="searchTagsBtn" class="btn-ghost" data-i18n="btn.searchTags">Search tags</button>
-        </div>
-        <div id="tagResult" class="video-list"></div>
-      </section>
     </main>
   </div>
 

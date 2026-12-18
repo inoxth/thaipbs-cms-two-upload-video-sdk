@@ -512,6 +512,35 @@ document.addEventListener('input', renderLiveCode);
 document.addEventListener('change', renderLiveCode);
 renderLiveCode();
 
+const selectTab = (attr, value) => document.querySelectorAll(`[${attr}]`).forEach((b) => b.setAttribute('aria-selected', String(b.getAttribute(attr) === value)));
+const showView = (view) => {
+  document.body.classList.toggle('view-play', view === 'play');
+  $('playView').hidden = view !== 'play';
+  $('docsView').hidden = view !== 'docs';
+  selectTab('data-view', view);
+};
+const showTask = (task) => {
+  document.querySelectorAll('[data-panel]').forEach((p) => { p.hidden = p.dataset.panel !== task; });
+  // Video and audio uploads both read the details card; update and browse don't.
+  $('detailsCard').hidden = task !== 'video' && task !== 'audio';
+  selectTab('data-task', task);
+};
+// A link to a docs section (#upload, #uploadAudio…) opens the docs; anything else, the playground.
+const viewForHash = () => {
+  const target = location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) : null;
+  showView(target && $('docsView').contains(target) ? 'docs' : 'play');
+  target?.scrollIntoView();
+};
+document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => {
+  history.replaceState(null, '', location.pathname + location.search);
+  showView(b.dataset.view);
+  scrollTo(0, 0);
+}));
+document.querySelectorAll('[data-task]').forEach((b) => b.addEventListener('click', () => showTask(b.dataset.task)));
+addEventListener('hashchange', viewForHash);
+showTask('video');
+viewForHash();
+
 const navLinks = [...document.querySelectorAll('.sidebar nav a')];
 const spy = new IntersectionObserver((entries) => {
   for (const e of entries) if (e.isIntersecting) {

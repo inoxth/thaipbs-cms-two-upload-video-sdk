@@ -55,6 +55,16 @@ const formMetadata = () => ({
   publishedAt: isoFrom('publishedAt'),
 });
 
+// Each image is its own media record, so it uploads first and rides along as images.
+const formImages = async (sdk) => {
+  const cover = $('image').files[0];
+  const social = $('socialImage').files[0];
+  return [
+    ...(cover ? [await sdk.uploadImage(cover)] : []),
+    ...(social ? [await sdk.uploadImage(social, { useFor: IMAGE_USE_FOR.social })] : []),
+  ];
+};
+
 // ── main flow: ONE call to the SDK does upload → create media → create video ─────────
 let busy = false;
 let lastVideoId = null;    // the most recent upload's video id, so "Refresh player" can re-check it
@@ -87,13 +97,7 @@ async function handleUpload() {
       onUploadFailed: (_job, error) => { setStatus(t('status.error'), 'err'); log(String(error)); },
     });
 
-    // Each image is its own media record, so it uploads first and rides along as images.
-    const cover = $('image').files[0];
-    const social = $('socialImage').files[0];
-    const images = [
-      ...(cover ? [await uploadManager.uploadImage(cover)] : []),
-      ...(social ? [await uploadManager.uploadImage(social, { useFor: IMAGE_USE_FOR.social })] : []),
-    ];
+    const images = await formImages(uploadManager);
 
     uploadManager.addUploadJobs([{
       file,
@@ -369,7 +373,9 @@ $('uploadAudioBtn').addEventListener('click', async () => {
   const status = (text, kind = 'info') => { $('audioStatus').className = 'status ' + kind; $('audioStatus').textContent = text; };
   $('audioBar').hidden = false; $('audioBar').value = 0;
   try {
-    const { audio, warning } = await uploader().uploadAudio(file, { title: $('title').value.trim() || undefined, ...formMetadata() })
+    const sdk = uploader();
+    const images = await formImages(sdk);
+    const { audio, warning } = await sdk.uploadAudio(file, { title: $('title').value.trim() || undefined, ...formMetadata(), images: images.length ? images : undefined })
       .onProgress((pct) => { $('audioBar').value = Math.round(pct); status(t('status.uploadingPct', Math.round(pct))); })
       .onStatus((phase) => status(phase + '…'));
     log('audio id: ' + audio.id);

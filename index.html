@@ -581,18 +581,7 @@ const fresh = await getVideoById(cms, video.id);</code></pre>
 <pre class="code" data-lang="javascript" id="liveCode"><code></code></pre>
 
       <section class="card">
-        <h3><span class="num">1</span> <span data-i18n="card1.title">Upload credentials</span></h3>
-        <div class="row">
-          <div><label>Form ID</label><input id="formId" placeholder="form id" /></div>
-          <div><label>Form Secret</label><input id="formSecret" placeholder="form secret" /></div>
-        </div>
-        <div class="row">
-          <div><label>Project Key</label><input id="projectKey" placeholder="project key" /></div>
-        </div>
-      </section>
-
-      <section class="card">
-        <h3><span class="num">2</span> Thai PBS Video CMS</h3>
+        <h3><span class="num">1</span> Thai PBS Video CMS</h3>
         <div class="row">
           <div><label data-i18n="label.baseUrl">Base URL</label>
             <select id="cmsBase">
@@ -611,6 +600,17 @@ const fresh = await getVideoById(cms, video.id);</code></pre>
           </button>
         </div>
         <p class="hint">Your key's <code>accessId</code> + <code>secret</code> (from the Thai PBS team). The SDK signs a short-lived appToken with the secret <em>locally</em> and exchanges it for a 5-minute token — the raw secret never crosses the network.</p>
+      </section>
+
+      <section class="card">
+        <h3><span class="num">2</span> <span data-i18n="card1.title">Upload credentials</span></h3>
+        <div class="row">
+          <div><label>Form ID</label><input id="formId" placeholder="form id" /></div>
+          <div><label>Form Secret</label><input id="formSecret" placeholder="form secret" /></div>
+        </div>
+        <div class="row">
+          <div><label>Project Key</label><input id="projectKey" placeholder="project key" /></div>
+        </div>
       </section>
 
       <section class="card">
@@ -688,6 +688,21 @@ const fresh = await getVideoById(cms, video.id);</code></pre>
       <div class="section-title" data-i18n="section.log">Log</div>
       <pre id="log" data-i18n="log.ready">Ready.</pre>
 
+      <!-- ── Audio upload demo — uploadAudio(file, metadata) ── -->
+      <section class="card" style="margin-top:24px">
+        <h3><span data-i18n="audio.title">Upload audio</span></h3>
+        <p class="hint" data-i18n="audio.desc">Uploads to the podcast ByteArk project with its own form credentials, creates the audio record, and stores an MP3/M4A copy for the podcast RSS feed. Uses the CMS key (1) and the Video details (3); the video upload credentials (2) are not needed.</p>
+        <div class="row">
+          <div><label>Podcast Form ID</label><input id="audioFormId" placeholder="form id" /></div>
+          <div><label>Podcast Form Secret</label><input id="audioFormSecret" placeholder="form secret" /></div>
+          <div><label>Podcast Project Key</label><input id="audioProjectKey" placeholder="project key" /></div>
+        </div>
+        <label data-i18n="label.audioFile">Audio file</label><input id="audioFile" type="file" accept="audio/*,.mp3,.m4a" />
+        <button type="button" id="uploadAudioBtn" class="btn-primary" style="margin-top:12px" data-i18n="btn.uploadAudio">Upload audio</button>
+        <progress id="audioBar" value="0" max="100" hidden></progress>
+        <div><span id="audioStatus" class="status"></span></div>
+      </section>
+
       <!-- ── List videos demo — runs uploadManager.listVideos() with the credentials above ── -->
       <section class="card" style="margin-top:24px">
         <h3><span data-i18n="list.title">List videos</span></h3>
@@ -761,21 +776,6 @@ const fresh = await getVideoById(cms, video.id);</code></pre>
         <p class="hint" data-i18n="terms.desc">The termIds of the <code>video-category</code> field. Public endpoint — only the CMS base URL above is used, no credentials.</p>
         <button type="button" id="loadCategories" class="btn-ghost" data-i18n="btn.loadCategories">List categories</button>
         <div id="termResult" class="video-list"></div>
-      </section>
-
-      <!-- ── Audio upload demo — uploadAudio(file, metadata) ── -->
-      <section class="card" style="margin-top:24px">
-        <h3><span data-i18n="audio.title">Upload audio</span></h3>
-        <p class="hint" data-i18n="audio.desc">Uploads to the podcast ByteArk project with its own form credentials, creates the audio record, and stores an MP3/M4A copy for the podcast RSS feed. Uses the CMS key and the Video details above.</p>
-        <div class="row">
-          <div><label>Podcast Form ID</label><input id="audioFormId" placeholder="form id" /></div>
-          <div><label>Podcast Form Secret</label><input id="audioFormSecret" placeholder="form secret" /></div>
-          <div><label>Podcast Project Key</label><input id="audioProjectKey" placeholder="project key" /></div>
-        </div>
-        <label data-i18n="label.audioFile">Audio file</label><input id="audioFile" type="file" accept="audio/*,.mp3,.m4a" />
-        <button type="button" id="uploadAudioBtn" class="btn-primary" style="margin-top:12px" data-i18n="btn.uploadAudio">Upload audio</button>
-        <progress id="audioBar" value="0" max="100" hidden></progress>
-        <div><span id="audioStatus" class="status"></span></div>
       </section>
 
       <!-- ── Tag search demo — searchTags(q) ── -->

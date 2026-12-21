@@ -28,6 +28,11 @@ const uploader = (callbacks = {}) => new CmsTwoSdk({
     formSecret: $('formSecret').value.trim(),
     projectKey: $('projectKey').value.trim(),
   },
+  bytearkAudio: {
+    formId: $('audioFormId').value.trim(),
+    formSecret: $('audioFormSecret').value.trim(),
+    projectKey: $('audioProjectKey').value.trim(),
+  },
   cms: {
     baseUrl: $('cmsBase').value,
     accessId: $('accessId').value.trim(),
@@ -36,6 +41,29 @@ const uploader = (callbacks = {}) => new CmsTwoSdk({
   },
   ...callbacks,
 });
+
+// The Video details card's metadata, shared by the video and audio uploads.
+const formMetadata = () => ({
+  shortDescription: $('shortDescription').value.trim(),
+  longDescription: $('longDescription').value.trim(),
+  tags: tagsFrom('tags'),
+  ...Object.fromEntries(SEO_FIELDS.map((id) => [id, $(id).value.trim()])),
+  programId: $('program').value,
+  categoryId: $('category').value,
+  firstAiredAt: isoFrom('firstAiredAt'),
+  publishStatus: $('publishStatus').value,
+  publishedAt: isoFrom('publishedAt'),
+});
+
+// Each image is its own media record, so it uploads first and rides along as images.
+const formImages = async (sdk) => {
+  const cover = $('image').files[0];
+  const social = $('socialImage').files[0];
+  return [
+    ...(cover ? [await sdk.uploadImage(cover)] : []),
+    ...(social ? [await sdk.uploadImage(social, { useFor: IMAGE_USE_FOR.social })] : []),
+  ];
+};
 
 // ── main flow: ONE call to the SDK does upload → create media → create video ─────────
 let busy = false;
@@ -69,26 +97,12 @@ async function handleUpload() {
       onUploadFailed: (_job, error) => { setStatus(t('status.error'), 'err'); log(String(error)); },
     });
 
-    // Each image is its own media record, so it uploads first and rides along as images.
-    const cover = $('image').files[0];
-    const social = $('socialImage').files[0];
-    const images = [
-      ...(cover ? [await uploadManager.uploadImage(cover)] : []),
-      ...(social ? [await uploadManager.uploadImage(social, { useFor: IMAGE_USE_FOR.social })] : []),
-    ];
+    const images = await formImages(uploadManager);
 
     uploadManager.addUploadJobs([{
       file,
       title: $('title').value.trim() || file.name,
-      shortDescription: $('shortDescription').value.trim(),
-      longDescription: $('longDescription').value.trim(),
-      tags: tagsFrom('tags'),
-      ...Object.fromEntries(SEO_FIELDS.map((id) => [id, $(id).value.trim()])),
-      programId: $('program').value,
-      categoryId: $('category').value,
-      firstAiredAt: isoFrom('firstAiredAt'),
-      publishStatus: $('publishStatus').value,
-      publishedAt: isoFrom('publishedAt'),
+      ...formMetadata(),
       images: images.length ? images : undefined,
     }]);
     const [job] = await uploadManager.start();   // resolves when the queue is drained
@@ -350,6 +364,30 @@ $('loadCategories').addEventListener('click', async () => {
   finally { btn.disabled = false; btn.textContent = t('btn.loadCategories'); }
 });
 
+// ── audio upload: the podcast ByteArk project, then the audio record + RSS source copy ──
+$('uploadAudioBtn').addEventListener('click', async () => {
+  const file = $('audioFile').files[0];
+  if (!file) return alert(t('alert.pickAudio'));
+  if (!$('accessId').value.trim() || !$('secret').value.trim()) return alert(t('alert.enterCreds'));
+  const btn = $('uploadAudioBtn'); btn.disabled = true;
+  const status = (text, kind = 'info') => { $('audioStatus').className = 'status ' + kind; $('audioStatus').textContent = text; };
+  $('audioBar').hidden = false; $('audioBar').value = 0;
+  try {
+    const sdk = uploader();
+    const images = await formImages(sdk);
+    const { audio, warning } = await sdk.uploadAudio(file, { title: $('title').value.trim() || undefined, ...formMetadata(), images: images.length ? images : undefined })
+      .onProgress((pct) => { $('audioBar').value = Math.round(pct); status(t('status.uploadingPct', Math.round(pct))); })
+      .onStatus((phase) => {
+        const key = { 'creating-audio': 'status.creatingAudio', 'attaching-source': 'status.attachingSource', 'attaching-images': 'status.attaching' }[phase];
+        if (key) status(t(key));
+      });
+    log('audio id: ' + audio.id);
+    if (warning) { status(t('status.audioWarning'), 'err'); log(String(warning)); }
+    else status(t('status.audioDone'), 'ok');
+  } catch (e) { status(t('status.error'), 'err'); log(String(e)); }
+  finally { btn.disabled = false; }
+});
+
 // ── tag search: click a result to add its label to the upload's Tags field ───────────
 $('searchTagsBtn').addEventListener('click', async () => {
   if (!$('accessId').value.trim() || !$('secret').value.trim()) return alert(t('alert.enterCreds'));
@@ -476,6 +514,35 @@ await uploadManager.start();`;
 document.addEventListener('input', renderLiveCode);
 document.addEventListener('change', renderLiveCode);
 renderLiveCode();
+
+const selectTab = (attr, value) => document.querySelectorAll(`[${attr}]`).forEach((b) => b.setAttribute('aria-selected', String(b.getAttribute(attr) === value)));
+const showView = (view) => {
+  document.body.classList.toggle('view-play', view === 'play');
+  $('playView').hidden = view !== 'play';
+  $('docsView').hidden = view !== 'docs';
+  selectTab('data-view', view);
+};
+const showTask = (task) => {
+  document.querySelectorAll('[data-panel]').forEach((p) => { p.hidden = p.dataset.panel !== task; });
+  // Video and audio uploads both read the details card; update and browse don't.
+  $('detailsCard').hidden = task !== 'video' && task !== 'audio';
+  selectTab('data-task', task);
+};
+// A link to a docs section (#upload, #uploadAudio…) opens the docs; anything else, the playground.
+const viewForHash = () => {
+  const target = location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) : null;
+  showView(target && $('docsView').contains(target) ? 'docs' : 'play');
+  target?.scrollIntoView();
+};
+document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => {
+  history.replaceState(null, '', location.pathname + location.search);
+  showView(b.dataset.view);
+  scrollTo(0, 0);
+}));
+document.querySelectorAll('[data-task]').forEach((b) => b.addEventListener('click', () => showTask(b.dataset.task)));
+addEventListener('hashchange', viewForHash);
+showTask('video');
+viewForHash();
 
 const navLinks = [...document.querySelectorAll('.sidebar nav a')];
 const spy = new IntersectionObserver((entries) => {

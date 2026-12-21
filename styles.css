@@ -192,3 +192,24 @@ button.video-row { width: 100%; font: inherit; text-align: left; background: non
 .sk-title { width: 45%; }
 .sk-meta { width: 48px; }
 @keyframes sk-shimmer { 0% { background-position: 100% 0; } 100% { background-position: 0 0; } }
+
+/* ── playground / docs views ────────────────────────────────────────────────── */
+.tabs { display: flex; gap: .25rem; border-bottom: 1px solid var(--border); margin: 1.2rem 0; overflow-x: auto; }
+.tabs button { border: 0; background: transparent; padding: .6rem 1rem; cursor: pointer; color: var(--muted);
+  font: inherit; font-size: .92rem; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+.tabs button[aria-selected="true"] { color: var(--brand); border-bottom-color: var(--brand); font-weight: 600; }
+.view-tabs { margin-top: 1rem; }
+.task-tabs { margin-top: 0; }
+body.view-play .sidebar { display: none; }
+body.view-play .docs { grid-template-columns: minmax(0, 1fr); max-width: 1400px; }
+.play { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+.play[hidden] { display: none; }
+.play-side { position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow-y: auto; }
+.play-side .card + .card { margin-top: .9rem; }
+.play-side .row > div { flex-basis: 100%; }
+.play-main .card + .card, .play-main [data-panel] > .card + .card { margin-top: 1rem; }
+.play-main [data-panel] { margin-top: 1rem; }
+@media (max-width: 960px) {
+  .play { grid-template-columns: 1fr; }
+  .play-side { position: static; max-height: none; }
+}

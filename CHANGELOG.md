@@ -21,7 +21,9 @@ Audio upload.
 - If the ByteArk upload or the audio create fails, the source copy stops too.
 - A 403 on an audio call says CMS-Two may not let upload keys use audio yet (cms-two !772 and
   `migration:patch-upload-bot-role`), before pointing at the upload key.
-- Demo page: an audio upload card.
+- Demo page: split into a Playground tab (credentials on the left; upload video, upload audio,
+  update and browse as tabs) and a Docs tab. The audio upload also sends the cover and social
+  images. Clicking a code block no longer switches the page language.
 
 ### Needs on the CMS-Two side
 

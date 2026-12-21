@@ -97,6 +97,8 @@ const DICT = {
     'status.creatingVideo': 'Creating video in Thai PBS Video CMS…',
     'status.done': 'Done — media + video created in Thai PBS Video CMS',
     'status.attaching': 'Attaching images and tags…',
+    'status.creatingAudio': 'Creating audio in Thai PBS Video CMS…',
+    'status.attachingSource': 'Saving the original file for the podcast feed…',
     'status.warning': 'Video created, but its images or tags were not saved — see log',
     'status.processing': (s) => `Processing… (${s}) — checking every 5s`,
     'status.ready': 'Ready — playing video',
@@ -213,6 +215,8 @@ const DICT = {
     'status.creatingVideo': 'กำลังสร้างวิดีโอใน Thai PBS Video CMS…',
     'status.done': 'เสร็จสิ้น — สร้างมีเดียและวิดีโอใน Thai PBS Video CMS แล้ว',
     'status.attaching': 'กำลังแนบรูปและแท็ก…',
+    'status.creatingAudio': 'กำลังสร้างเสียงใน Thai PBS Video CMS…',
+    'status.attachingSource': 'กำลังเก็บไฟล์ต้นฉบับสำหรับ podcast feed…',
     'status.warning': 'สร้างวิดีโอแล้ว แต่บันทึกรูปหรือแท็กไม่สำเร็จ — ดูบันทึก',
     'status.processing': (s) => `กำลังประมวลผล… (${s}) — ตรวจสอบทุก 5 วินาที`,
     'status.ready': 'พร้อม — กำลังเล่นวิดีโอ',
@@ -250,14 +254,14 @@ function apply() {
   document.title = t('app.title');
   for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
   for (const el of document.querySelectorAll('[data-i18n-ph]')) el.placeholder = t(el.dataset.i18nPh);
-  for (const btn of document.querySelectorAll('[data-lang]')) btn.classList.toggle('active', btn.dataset.lang === lang);
+  for (const btn of document.querySelectorAll('.lang [data-lang]')) btn.classList.toggle('active', btn.dataset.lang === lang);
 }
 
 export function setLang(l) { lang = l; localStorage.setItem('lang', l); apply(); }
 
 // Wire the EN/TH buttons and render the initial language.
 export function initI18n() {
-  for (const btn of document.querySelectorAll('[data-lang]')) {
+  for (const btn of document.querySelectorAll('.lang [data-lang]')) {
     btn.addEventListener('click', () => setLang(btn.dataset.lang));
   }
   apply();

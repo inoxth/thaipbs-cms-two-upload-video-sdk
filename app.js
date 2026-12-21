@@ -377,7 +377,10 @@ $('uploadAudioBtn').addEventListener('click', async () => {
     const images = await formImages(sdk);
     const { audio, warning } = await sdk.uploadAudio(file, { title: $('title').value.trim() || undefined, ...formMetadata(), images: images.length ? images : undefined })
       .onProgress((pct) => { $('audioBar').value = Math.round(pct); status(t('status.uploadingPct', Math.round(pct))); })
-      .onStatus((phase) => status(phase + '…'));
+      .onStatus((phase) => {
+        const key = { 'creating-audio': 'status.creatingAudio', 'attaching-source': 'status.attachingSource', 'attaching-images': 'status.attaching' }[phase];
+        if (key) status(t(key));
+      });
     log('audio id: ' + audio.id);
     if (warning) { status(t('status.audioWarning'), 'err'); log(String(warning)); }
     else status(t('status.audioDone'), 'ok');

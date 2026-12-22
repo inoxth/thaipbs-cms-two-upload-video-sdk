@@ -126,6 +126,11 @@ details.seo summary { cursor: pointer; font-size: .82rem; font-weight: 500; colo
 .eye.reveal .i-hide { display: block; }
 .row { display: flex; gap: .8rem; flex-wrap: wrap; }
 .row > div { flex: 1 1 220px; }
+.kind { display: flex; gap: .5rem; margin-top: .9rem; }
+.kind label { display: flex; align-items: center; gap: .45rem; margin: 0; padding: .45rem .9rem; border: 1px solid var(--border);
+              border-radius: 999px; cursor: pointer; }
+.kind label:has(:checked) { border-color: var(--brand); background: var(--brand-tint); color: var(--brand); }
+.kind input { width: auto; padding: 0; margin: 0; accent-color: var(--brand); }
 .hint { font-size: .8rem; color: var(--muted); margin: .55rem 0 0; }
 
 /* buttons */

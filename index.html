@@ -725,9 +725,9 @@ const fresh = await getVideoById(cms, video.id);</code></pre>
           <div data-panel="update" hidden>
         <!-- ── Update demo — runs uploadManager.updateVideo(id, patch) or updateAudio(id, patch) ── -->
         <section class="card">
-          <h3 data-i18n="update.title">Update a video or audio</h3>
+          <h3 id="updHeading" data-i18n="update.title">Update a video or audio</h3>
           <p class="hint" data-i18n="update.desc">Uses your CMS key (1). Only the fields you fill are changed: the SDK reads the record and sends it back with your changes.</p>
-          <div class="kind" role="radiogroup" aria-label="Record type">
+          <div class="kind" role="radiogroup" aria-labelledby="updHeading">
             <label><input type="radio" name="updKind" value="video" checked /> <span data-i18n="kind.video">Video</span></label>
             <label><input type="radio" name="updKind" value="audio" /> <span data-i18n="kind.audio">Audio</span></label>
           </div>
@@ -786,9 +786,9 @@ const fresh = await getVideoById(cms, video.id);</code></pre>
           <div data-panel="browse" hidden>
         <!-- ── List demo — runs uploadManager.listVideos() or listAudios() with the credentials above ── -->
         <section class="card">
-          <h3><span data-i18n="list.title">List videos or audio</span></h3>
+          <h3 id="listHeading"><span data-i18n="list.title">List videos or audio</span></h3>
           <p class="hint" data-i18n="list.desc">Lists what is in your key's team. Uses your CMS key (1).</p>
-          <div class="kind" role="radiogroup" aria-label="Record type">
+          <div class="kind" role="radiogroup" aria-labelledby="listHeading">
             <label><input type="radio" name="listKind" value="video" checked /> <span data-i18n="kind.video">Video</span></label>
             <label><input type="radio" name="listKind" value="audio" /> <span data-i18n="kind.audio">Audio</span></label>
           </div>

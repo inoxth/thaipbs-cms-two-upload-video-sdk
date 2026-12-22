@@ -222,7 +222,8 @@ $('updateBtn').addEventListener('click', async () => {
   if (short) patch.shortDescription = short;
   const long = $('updLongDescription').value.trim();
   if (long) patch.longDescription = long;
-  if ($('updTags').value.trim()) patch.tags = tagsFrom('updTags');
+  const tags = tagsFrom('updTags');
+  if (tags.length) patch.tags = tags;
   const prog = $('updProgram').value;
   if (prog !== '__keep__') patch.programId = prog;   // '' → unlink, id → set
   const cat = $('updCategory').value;
@@ -242,6 +243,8 @@ $('updateBtn').addEventListener('click', async () => {
   $('updStatus').className = 'status'; $('updStatus').textContent = 'Updating…';
   try {
     const sdk = uploader();                          // one instance, so the token is minted once
+    // A wrong id or type must fail before the upload, or the image is left orphaned in the media library.
+    if (cover || social) await (kind === 'audio' ? sdk.getAudioById(id) : sdk.getVideoById(id));
     // Only the slots passed are replaced, so a new social image keeps the current cover.
     const images = [
       ...(cover ? [await sdk.uploadImage(cover)] : []),
@@ -260,6 +263,8 @@ $('updateBtn').addEventListener('click', async () => {
   } finally { btn.disabled = false; }
 });
 
+document.querySelectorAll('input[name="updKind"]').forEach((r) => r.addEventListener('change', () => { $('updStatus').className = 'status'; $('updStatus').textContent = ''; }));
+
 // ── list videos or audio ─────────────────────────────────────────────────────────
 // Same credentials as the upload demo — both lists use the CMS's Atlas Search routes, which are
 // cursor-paginated: prev/next re-fetch using the tokens from the previous response.
@@ -270,7 +275,7 @@ async function fetchRecords(cursor = {}) {
   const out = $('listResult');
   // Skeleton: one placeholder row per expected item, so the list keeps its height and the UI
   // doesn't jump when paging. A header skeleton keeps the Prev/Next bar from shifting too.
-  const rows = Number($('listLimit').value) || 20;
+  const rows = Math.max(1, Number($('listLimit').value) || 20);
   out.innerHTML =
     '<div class="video-list-head"><span class="sk sk-label"></span></div>' +
     '<div class="video-row skeleton"><span class="sk sk-title"></span><span class="sk sk-meta"></span></div>'.repeat(rows);
@@ -278,7 +283,7 @@ async function fetchRecords(cursor = {}) {
     const sdk = uploader();
     const options = {
       q: $('listQuery').value.trim() || undefined,
-      limit: Number($('listLimit').value) || 20,
+      limit: rows,
       sortBy: 'mode:createdAt,order:desc',
       nextToken: cursor.nextToken,
       prevToken: cursor.prevToken,

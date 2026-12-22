@@ -628,7 +628,7 @@ const fresh = await getVideoById(cms, video.id);</code></pre>
           <div class="tabs task-tabs" role="tablist">
             <button type="button" role="tab" data-task="video" data-i18n="task.video">Upload video</button>
             <button type="button" role="tab" data-task="audio" data-i18n="task.audio">Upload audio</button>
-            <button type="button" role="tab" data-task="update" data-i18n="task.update">Update video</button>
+            <button type="button" role="tab" data-task="update" data-i18n="task.update">Update</button>
             <button type="button" role="tab" data-task="browse" data-i18n="task.browse">Browse</button>
           </div>
 
@@ -723,18 +723,22 @@ const fresh = await getVideoById(cms, video.id);</code></pre>
           </div>
 
           <div data-panel="update" hidden>
-        <!-- ── Update video demo — runs uploadManager.updateVideo(id, { title, programId, categoryId }) ── -->
+        <!-- ── Update demo — runs uploadManager.updateVideo(id, patch) or updateAudio(id, patch) ── -->
         <section class="card">
-          <h3>Update video</h3>
-          <p class="hint">Change a video's title, program and/or category — uses the same credentials above. Only the fields you fill are changed (the SDK fetches the video and PUTs it back).</p>
-          <label>Video ID</label><input id="updVideoId" placeholder="video id (e.g. 6a55c6ae…)" />
+          <h3 data-i18n="update.title">Update a video or audio</h3>
+          <p class="hint" data-i18n="update.desc">Uses your CMS key (1). Only the fields you fill are changed: the SDK reads the record and sends it back with your changes.</p>
+          <div class="kind" role="radiogroup" aria-label="Record type">
+            <label><input type="radio" name="updKind" value="video" checked /> <span data-i18n="kind.video">Video</span></label>
+            <label><input type="radio" name="updKind" value="audio" /> <span data-i18n="kind.audio">Audio</span></label>
+          </div>
+          <label>ID</label><input id="updId" placeholder="6a55c6ae…" />
           <label>New title <span style="font-weight:400;color:var(--muted)">(leave blank to keep current)</span></label>
           <input id="updTitle" placeholder="new title" />
           <label>Short description <span style="font-weight:400;color:var(--muted)">(leave blank to keep current)</span></label>
           <input id="updShortDescription" />
           <label>Long description <span style="font-weight:400;color:var(--muted)">(HTML; leave blank to keep current)</span></label>
           <textarea id="updLongDescription" rows="3"></textarea>
-          <label>Tags <span style="font-weight:400;color:var(--muted)">(comma-separated; replaces the video's tags; leave blank to keep them)</span></label>
+          <label>Tags <span style="font-weight:400;color:var(--muted)">(comma-separated; replaces the current tags; leave blank to keep them)</span></label>
           <input id="updTags" />
           <label>Program</label>
           <div class="row" style="align-items:flex-end">
@@ -774,20 +778,24 @@ const fresh = await getVideoById(cms, video.id);</code></pre>
           <input id="updImage" type="file" accept="image/*" />
           <label>Social image</label>
           <input id="updSocialImage" type="file" accept="image/*" />
-          <button type="button" id="updateVideoBtn" class="btn-primary" style="margin-top:12px">Update video</button>
+          <button type="button" id="updateBtn" class="btn-primary" style="margin-top:12px" data-i18n="btn.update">Save changes</button>
           <div><span id="updStatus" class="status"></span></div>
         </section>
           </div>
 
           <div data-panel="browse" hidden>
-        <!-- ── List videos demo — runs uploadManager.listVideos() with the credentials above ── -->
+        <!-- ── List demo — runs uploadManager.listVideos() or listAudios() with the credentials above ── -->
         <section class="card">
-          <h3><span data-i18n="list.title">List videos</span></h3>
-          <p class="hint" data-i18n="list.desc">Fetch the videos in your key's team(s) — uses the same credentials as above.</p>
+          <h3><span data-i18n="list.title">List videos or audio</span></h3>
+          <p class="hint" data-i18n="list.desc">Lists what is in your key's team. Uses your CMS key (1).</p>
+          <div class="kind" role="radiogroup" aria-label="Record type">
+            <label><input type="radio" name="listKind" value="video" checked /> <span data-i18n="kind.video">Video</span></label>
+            <label><input type="radio" name="listKind" value="audio" /> <span data-i18n="kind.audio">Audio</span></label>
+          </div>
           <div class="row" style="align-items:flex-end">
             <div><label data-i18n="list.search">Search</label><input id="listQuery" placeholder="title…" /></div>
             <div style="max-width:120px"><label data-i18n="list.limit">Per page</label><input id="listLimit" type="number" min="1" value="20" /></div>
-            <button type="button" id="listVideosBtn" class="btn-ghost" data-i18n="btn.listVideos">List videos</button>
+            <button type="button" id="listBtn" class="btn-ghost" data-i18n="btn.list">Load list</button>
           </div>
           <div id="listResult" class="video-list"></div>
         </section>

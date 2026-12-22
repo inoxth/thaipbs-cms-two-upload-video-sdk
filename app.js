@@ -14,6 +14,7 @@ const fillSelect = (id, items, keep = 0) => {
 };
 // <input type="datetime-local"> gives local "2026-09-21T10:30"; the CMS wants a full ISO stamp.
 const isoFrom = (id) => ($(id).value ? new Date($(id).value).toISOString() : '');
+const kindOf = (name) => document.querySelector(`input[name="${name}"]:checked`).value;   // 'video' | 'audio'
 const tagsFrom = (id) => $(id).value.split(',').map((s) => s.trim()).filter(Boolean);
 const SEO_FIELDS = ['seoTitle', 'seoDescription', 'ogTitle', 'ogDescription'];
 const setStatus = (text, kind = 'info') => {   // kind: 'info' | 'ok' | 'err'
@@ -194,7 +195,7 @@ $('loadPrograms').addEventListener('click', async () => {
   finally { btn.disabled = false; btn.textContent = t('btn.loadPrograms'); }
 });
 
-// ── update video ─────────────────────────────────────────────────────────────────
+// ── update a video or audio ──────────────────────────────────────────────────────
 // Load programs into the update card's dropdown (keeps the two sentinel options on top).
 $('updLoadPrograms').addEventListener('click', async () => {
   if (!$('accessId').value.trim() || !$('secret').value.trim()) return alert(t('alert.enterCreds'));
@@ -206,11 +207,12 @@ $('updLoadPrograms').addEventListener('click', async () => {
   finally { btn.disabled = false; btn.textContent = t('btn.loadPrograms'); }
 });
 
-// Update a video's title / programId. Only sends the fields the user actually set:
+// Only sends the fields the user actually set:
 // blank title → keep; program "— keep current —" → keep; "— none (unlink) —" → clear.
-$('updateVideoBtn').addEventListener('click', async () => {
-  const videoId = $('updVideoId').value.trim();
-  if (!videoId) return alert('Enter a video ID to update.');
+$('updateBtn').addEventListener('click', async () => {
+  const id = $('updId').value.trim();
+  if (!id) return alert(t('alert.enterId'));
+  const kind = kindOf('updKind');
   if (!$('accessId').value.trim() || !$('secret').value.trim()) return alert(t('alert.enterCreds'));
 
   const patch = {};
@@ -236,7 +238,7 @@ $('updateVideoBtn').addEventListener('click', async () => {
 
   if (!cover && !social && Object.keys(patch).length === 0) return alert('Nothing to change — fill in a field.');
 
-  const btn = $('updateVideoBtn'); btn.disabled = true;
+  const btn = $('updateBtn'); btn.disabled = true;
   $('updStatus').className = 'status'; $('updStatus').textContent = 'Updating…';
   try {
     const sdk = uploader();                          // one instance, so the token is minted once
@@ -246,10 +248,10 @@ $('updateVideoBtn').addEventListener('click', async () => {
       ...(social ? [await sdk.uploadImage(social, { useFor: IMAGE_USE_FOR.social })] : []),
     ];
     if (images.length) patch.images = images;
-    const updated = await sdk.updateVideo(videoId, patch);
+    const updated = await (kind === 'audio' ? sdk.updateAudio(id, patch) : sdk.updateVideo(id, patch));
     $('updStatus').className = 'status ok';
     $('updStatus').textContent = 'Updated ✓  title: ' + (updated.title ?? '—') + '  ·  programId: ' + (updated.programId ?? 'none');
-    log('updated video:');
+    log(`updated ${kind}:`);
     log({ id: updated.id, title: updated.title, programId: updated.programId, slugCode: updated.slugCode });
   } catch (e) {
     $('updStatus').className = 'status err';
@@ -258,12 +260,13 @@ $('updateVideoBtn').addEventListener('click', async () => {
   } finally { btn.disabled = false; }
 });
 
-// ── list videos ──────────────────────────────────────────────────────────────────
-// Same credentials as the upload demo — listVideos() hits /videos/search (Atlas Search), which is
+// ── list videos or audio ─────────────────────────────────────────────────────────
+// Same credentials as the upload demo — both lists use the CMS's Atlas Search routes, which are
 // cursor-paginated: prev/next re-fetch using the tokens from the previous response.
-async function fetchVideos(cursor = {}) {
+async function fetchRecords(cursor = {}) {
   if (!$('accessId').value.trim() || !$('secret').value.trim()) return alert(t('alert.enterCreds'));
-  const btn = $('listVideosBtn'); btn.disabled = true; btn.textContent = t('btn.loading');
+  const kind = kindOf('listKind');
+  const btn = $('listBtn'); btn.disabled = true; btn.textContent = t('btn.loading');
   const out = $('listResult');
   // Skeleton: one placeholder row per expected item, so the list keeps its height and the UI
   // doesn't jump when paging. A header skeleton keeps the Prev/Next bar from shifting too.
@@ -272,13 +275,16 @@ async function fetchVideos(cursor = {}) {
     '<div class="video-list-head"><span class="sk sk-label"></span></div>' +
     '<div class="video-row skeleton"><span class="sk sk-title"></span><span class="sk sk-meta"></span></div>'.repeat(rows);
   try {
-    const res = await uploader().listVideos({
+    const sdk = uploader();
+    const options = {
       q: $('listQuery').value.trim() || undefined,
       limit: Number($('listLimit').value) || 20,
       sortBy: 'mode:createdAt,order:desc',
       nextToken: cursor.nextToken,
       prevToken: cursor.prevToken,
-    });
+    };
+    const res = await (kind === 'audio' ? sdk.listAudios(options) : sdk.listVideos(options));
+    if (kindOf('listKind') !== kind) return;   // switched while loading: the other list's rows don't belong here
     out.innerHTML = '';
 
     const head = document.createElement('div');
@@ -288,26 +294,27 @@ async function fetchVideos(cursor = {}) {
     const prev = document.createElement('button');
     prev.type = 'button'; prev.className = 'btn-ghost'; prev.textContent = t('btn.prev');
     prev.disabled = !res.hasPrevPage;
-    prev.addEventListener('click', () => fetchVideos({ prevToken: res.prevToken }));
+    prev.addEventListener('click', () => fetchRecords({ prevToken: res.prevToken }));
     const next = document.createElement('button');
     next.type = 'button'; next.className = 'btn-ghost'; next.textContent = t('btn.next');
     next.disabled = !res.hasNextPage;
-    next.addEventListener('click', () => fetchVideos({ nextToken: res.nextToken }));
+    next.addEventListener('click', () => fetchRecords({ nextToken: res.nextToken }));
     head.append(label, prev, next);
     out.appendChild(head);
 
     for (const v of res.data) {
       const row = document.createElement('div'); row.className = 'video-row';
-      const status = v?.mediaVideo?.mediaVideoStatus ?? '—';
+      const status = (v.mediaVideo ?? v.mediaAudio)?.mediaVideoStatus ?? '—';
       row.innerHTML = `<span class="video-title"></span><span class="video-meta">${status}</span>`;
       row.querySelector('.video-title').textContent = v.title || v.id;
       out.appendChild(row);
     }
-    log(t('log.loadedVideos', res.data.length));
+    log(t('log.loadedRecords', res.data.length));
   } catch (e) { out.innerHTML = ''; alert(t('alert.loadFailed', e.message)); }
-  finally { btn.disabled = false; btn.textContent = t('btn.listVideos'); }
+  finally { btn.disabled = false; btn.textContent = t('btn.list'); }
 }
-$('listVideosBtn').addEventListener('click', () => fetchVideos());
+$('listBtn').addEventListener('click', () => fetchRecords());
+document.querySelectorAll('input[name="listKind"]').forEach((r) => r.addEventListener('change', () => { $('listResult').innerHTML = ''; }));
 
 // ── publish-at field: only meaningful for scheduled (required) and published (optional) ────
 for (const [select, wrap] of [['publishStatus', 'publishAtWrap'], ['updPublishStatus', 'updPublishAtWrap']]) {
